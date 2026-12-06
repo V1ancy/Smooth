@@ -1,12 +1,11 @@
 # Smooth — Dietcoke audio
 
-Lisseur de crêtes à placer avant le limiteur final, inspiré du concept du Gyraf G21 : rotation de phase automatique,
+Lisseur de crêtes à placer avant le limiteur final, d'après le concept du Gyraf G21 : rotation de phase automatique,
 puis écrêtage doux suréchantillonné ×4 au-dessus d'un seuil fixe (le bouton Smooth, en dB sous 0 dBFS), incliné selon
-le mode (Clair : linéaire, Équilibré : rose −3 dB/oct, Rond : rouge −5 dB/oct). Sous le seuil, le signal sort intact au
-bit près. Le grave n'est pas écrêté : séparé en phase linéaire, il est contenu par un gain anticipé qui varie sur la durée
-d'un cycle (sans intermodulation), avec Tight pour raccourcir les queues et des cloches dynamiques sur les notes qui résonnent.
+le mode (Clair : linéaire, Équilibré : rose −3 dB/oct, Rond : rouge −5 dB/oct). Ni découpage en bandes ni constante de
+temps. Sous le seuil, le signal sort intact au bit près. Le coupe-bas de détection (18 dB/oct) exclut le sub.
 
-Latence : 10 ms + 64 échantillons (544 à 48 kHz), compensée par le DAW.
+Latence : 64 échantillons (suréchantillonnage), compensée par le DAW. Manuel : docs/Smooth_Manuel.pdf.
 
 VST3 (Windows, macOS) et AU (macOS), compilés par GitHub Actions : onglet Actions, dernier build, artefacts.
 

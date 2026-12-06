@@ -34,9 +34,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmoothProcessor::createLayou
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    auto pct = AudioParameterFloatAttributes().withLabel ("%")
-                   .withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " %"; })
-                   .withValueFromStringFunction ([] (const String& t) { return parseNum (t); });
     auto db = [] (bool plus)
     {
         return AudioParameterFloatAttributes().withLabel ("dB")
@@ -59,7 +56,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmoothProcessor::createLayou
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "low", 1 }, "Low", NormalisableRange<float> (-6, 6, 0.1f), 1.5f, db (true)));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "mid", 1 }, "Mid", NormalisableRange<float> (-6, 6, 0.1f), 0.0f, db (true)));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "high", 1 }, "High", NormalisableRange<float> (-6, 6, 0.1f), -1.0f, db (true)));
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tight", 1 }, "Tight", NormalisableRange<float> (0, 100, 1), 45.0f, pct));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "phase", 1 }, "Phase Rotation", true));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "hpf", 1 }, "Detection Low Cut", StringArray { "Off", "30 Hz", "60 Hz" }, 1));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "gainmatch", 1 }, "Gain Match", true));
@@ -76,7 +72,6 @@ void SmoothProcessor::updateEngineParams()
     p.smooth = v ("smooth");
     p.mode = juce::jlimit (0, 2, (int) v ("mode"));
     p.lowDb = v ("low"); p.midDb = v ("mid"); p.highDb = v ("high");
-    p.tight = v ("tight") / 100.0;
     p.phaseRotation = v ("phase") > 0.5;
     p.detectHpf = juce::jlimit (0, 2, (int) v ("hpf"));
     p.ceilingDb = v ("ceiling") >= -0.05 ? 0.0 : v ("ceiling");
@@ -157,12 +152,12 @@ void SmoothProcessor::applyPreset (int index)
 
     switch (index)
     {
-        case 1: set ("smooth", 1.5f); set ("mode", 0); set ("tight", 30); break;
-        case 2: set ("smooth", 5.0f); set ("tight", 55); set ("low", 0.5f); break;
+        case 1: set ("smooth", 1.5f); set ("mode", 0); break;
+        case 2: set ("smooth", 5.0f); set ("low", 0.5f); break;
         case 3: set ("smooth", 3.5f); set ("mode", 2); set ("high", -0.5f); break;
-        case 4: set ("smooth", 8.0f); set ("mode", 0); set ("tight", 60); set ("ceiling", 0); break;
-        case 5: set ("smooth", 8.0f); set ("low", 0.0f); set ("tight", 75); set ("ceiling", 0); set ("hpf", 0); break;
-        case 6: set ("smooth", 9.0f); set ("mode", 2); set ("low", 3.0f); set ("tight", 20); set ("ceiling", 0); set ("hpf", 2); break;
+        case 4: set ("smooth", 8.0f); set ("mode", 0); set ("ceiling", 0); break;
+        case 5: set ("smooth", 8.0f); set ("low", 0.0f); set ("ceiling", 0); set ("hpf", 0); break;
+        case 6: set ("smooth", 9.0f); set ("mode", 2); set ("low", 3.0f); set ("ceiling", 0); set ("hpf", 2); break;
         default: break;
     }
 }

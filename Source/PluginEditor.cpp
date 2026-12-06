@@ -31,15 +31,10 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
                fr ("Plafond de sortie, écrêté en douceur et suréchantillonné. Tout en haut : Off (sur un bus, par exemple)."));
     setupKnob (outKnob, "output", "OUTPUT", fr ("Gain de sortie, appliqué avant le Ceiling."));
     setupKnob (bandKnob[0], "low", "LOW",
-               fr ("Seuil du grave (sous 110 Hz), relatif au seuil général. Le grave n'est pas écrêté : il est contenu par un gain "
-                   "qui anticipe chaque crête et varie sur la durée d'un cycle, sans intermodulation. Le grave est séparé en phase "
-                   "linéaire : aucune rotation de phase ajoutée. Valeur positive : le grave est moins contenu."));
+               fr ("Seuil du grave (sous 110 Hz), relatif au seuil général. Valeur positive : le grave est moins écrêté. "
+                   "Pour que le sub ne déclenche pas du tout l'écrêtage, utilise le coupe-bas de détection."));
     setupKnob (bandKnob[1], "mid", "MID", fr ("Seuil du médium (110 Hz à 4 kHz), relatif au seuil général. Valeur positive : moins d'écrêtage."));
     setupKnob (bandKnob[2], "high", "HIGH", fr ("Seuil de l'aigu (au-dessus de 4 kHz), relatif au seuil général. Valeur négative : les aigus sont contenus plus tôt."));
-    setupKnob (tightKnob, "tight", "TIGHT",
-               fr ("Resserre le grave : raccourcit la queue des kicks et des basses qui traînent, sans toucher à l'attaque. "
-                   "Les notes qui résonnent (détectées par un banc de filtres) sont aussi atténuées avec des filtres en cloche "
-                   "dynamiques. N'agit que quand le grave approche le seuil."));
 
     // header
     presetBox.addItemList (SmoothProcessor::presetNames(), 1);
@@ -75,7 +70,7 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     for (int i = 0; i < 3; ++i)
     {
         hpfBtn[i].setButtonText (hpfName[i]);
-        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection : le sub sous cette fréquence ne déclenche pas l'écrêtage (il reste contenu par la bande LOW)."));
+        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection (18 dB/oct, comme sur le G21) : le sub sous cette fréquence ne déclenche pas l'écrêtage et passe intact ; le limiteur s'en occupe."));
         hpfBtn[i].setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 2 ? juce::Button::ConnectedOnRight : 0));
         hpfBtn[i].onClick = [this, i] { setParam ("hpf", (float) i); };
         addAndMakeVisible (hpfBtn[i]);
@@ -110,7 +105,7 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     gainMatchAtt = std::make_unique<ButtonAtt> (proc.apvts, "gainmatch", gainMatchBtn);
 
     deltaBtn.setButtonText (fr ("Delta (écouter ce qui est retiré)"));
-    deltaBtn.setTooltip (fr ("N'écoute que ce que Smooth retire : écrêtage, grave contenu, Tight et résonances. Doit rester discret."));
+    deltaBtn.setTooltip (fr ("N'écoute que ce que Smooth retire. Doit rester discret : des claquements et du souffle, sans musique reconnaissable."));
     addAndMakeVisible (deltaBtn);
     deltaAtt = std::make_unique<ButtonAtt> (proc.apvts, "delta", deltaBtn);
 
@@ -176,7 +171,7 @@ void SmoothView::resized()
     // ---- panels
     lissagePanel = { 20, 70, 262, 326 };
     analysePanel = { 296, 70, 804, 326 };
-    avancePanel = { 20, 410, 1080, 260 };
+    avancePanel = { 20, 410, 1080, 182 };
     display = { 312, 98, 772, 282 };
 
     smoothKnob.slider.setBounds (76, 112, 150, 150);
@@ -184,16 +179,14 @@ void SmoothView::resized()
     outKnob.slider.setBounds (209 - 31, 304, 62, 62);
 
     // advanced columns
-    bandCol = { 36, 446, 445, 214 };
-    softCol = { 509, 446, 304, 214 };
-    outCol = { 841, 446, 243, 214 };
+    bandCol = { 36, 446, 445, 140 };
+    softCol = { 509, 446, 304, 140 };
+    outCol = { 841, 446, 243, 140 };
     for (int b = 0; b < 3; ++b)
     {
         bandArea[b] = { bandCol.getX() + b * 148, bandCol.getY(), 148, 140 };
         bandKnob[b].slider.setBounds (bandArea[b].getCentreX() - 32, 486, 64, 64);
     }
-    tightArea = { bandArea[0].getX(), 586, 148, 80 };
-    tightKnob.slider.setBounds (tightArea.getCentreX() - 24, 603, 48, 48);
 
     const int bw = (softCol.getWidth() - 8) / 3;
     for (int i = 0; i < 3; ++i) modeBtn[i].setBounds (softCol.getX() + i * (bw + 4), 488, bw, 28);
@@ -428,7 +421,7 @@ void SmoothView::paint (juce::Graphics& g)
     caption (g, bandCol.withHeight (14), fr ("ÉCRÊTAGE PAR BANDE"));
     const char* bandTitle[3] = { "LOW", "MID", "HIGH" };
     const char* bandRange[3] = { "< 110 Hz", "110 Hz – 4 kHz", "> 4 kHz" };
-    const bool active[3] = { proc.engine.lowRedDb.load() > 0.2f, proc.engine.midActive.load(), proc.engine.highActive.load() };
+    const bool active[3] = { proc.engine.lowActive.load(), proc.engine.midActive.load(), proc.engine.highActive.load() };
     for (int b = 0; b < 3; ++b)
     {
         auto a = bandArea[b];
@@ -445,17 +438,6 @@ void SmoothView::paint (juce::Graphics& g)
         g.setColour (ui::sub);
         g.setFont (ui::font (10.5f, 1));
         g.drawText (fr (bandRange[b]), kb.getCentreX() - 70, kb.getBottom() + 18, 140, 14, Justification::centred);
-    }
-    g.setColour (Colour (0xffc9c6c0));
-    g.drawHorizontalLine (tightArea.getY(), (float) tightArea.getX() + 10, (float) tightArea.getRight() - 10);
-    {
-        auto kb = tightKnob.slider.getBounds();
-        g.setColour (ui::sub);
-        g.setFont (ui::font (10.0f, 3, 0.12f));
-        g.drawText ("TIGHT", kb.getCentreX() - 40, tightArea.getY() + 4, 80, 12, Justification::centred);
-        g.setColour (ui::ink);
-        g.setFont (ui::font (11.5f, 2));
-        g.drawText (paramText ("tight"), kb.getCentreX() - 40, kb.getBottom(), 80, 15, Justification::centred);
     }
 
     caption (g, softCol.withHeight (14), "SOFT CLIP");
