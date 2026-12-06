@@ -12,10 +12,22 @@ juce::String num (float v, int decimals, bool plus = false)
     return (plus && v > 0 ? "+" : "") + s;
 }
 
-const char* modeText[3] = {
-    "Seuil linéaire et écrêtage net : le plus transparent, idéal quand le mix est déjà équilibré.",
-    "Seuil rose (−3 dB/oct) et écrêtage doux : chaque zone est traitée selon son niveau naturel.",
-    "Seuil rouge (−5 dB/oct) et écrêtage arrondi : aigus contenus plus tôt, rendu plus chaud et rond."
+const char* charName[4] = { "Net", "Ferme", "Doux", "Rond" };
+const char* charText[4] = {
+    "Net. Coude franc, dans l'esprit d'une diode silicium : rien ne bouge jusqu'au seuil, puis les crêtes sont coupées nettement. "
+    "Le plus transparent sur des crêtes courtes et rares ; peut durcir les aigus si le seuil est bas.",
+    "Ferme. Coude rapide mais arrondi, dans l'esprit d'une diode Schottky : précis et propre, avec juste assez de rondeur pour ne pas claquer. "
+    "Bien pour les mix percussifs.",
+    "Doux. Coude progressif, dans l'esprit du germanium : la courbe commence à arrondir quelques dB avant le seuil. "
+    "Crêtes adoucies sans durcir : le plus polyvalent en mastering.",
+    "Rond. Coude très large : arrondit tôt et densifie, rendu plus chaud et analogique. "
+    "Pour lisser une source agressive ; à doser, car il touche aussi des crêtes plus basses."
+};
+const char* slopeName[3] = { "Blanc", "Rose", "Rouge" };
+const char* slopeText[3] = {
+    "Blanc. Même seuil à toutes les fréquences (Clip Range White sur le G21).",
+    "Rose. Le seuil baisse de 3 dB/oct entre 500 Hz et 4 kHz : chaque zone est traitée selon son niveau naturel, les aigus sont contenus un peu plus tôt.",
+    "Rouge. Le seuil baisse de 5 dB/oct entre 500 Hz et 4 kHz : aigus contenus nettement plus tôt, pour adoucir une source brillante ou agressive."
 };
 }
 
@@ -27,9 +39,7 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
                fr ("Seuil de lissage, en dB sous 0 dBFS. Seules les crêtes qui le dépassent sont adoucies (après la rotation de "
                    "phase) : les passages plus calmes restent intacts. Place la ligne pointillée de l'Analyse juste sous les crêtes "
                    "des passages forts. Sur un bus moins fort, descends le seuil. Tout à gauche : Off."));
-    setupKnob (ceilKnob, "ceiling", "CEILING",
-               fr ("Plafond de sortie, écrêté en douceur et suréchantillonné. Tout en haut : Off (sur un bus, par exemple)."));
-    setupKnob (outKnob, "output", "OUTPUT", fr ("Gain de sortie, appliqué avant le Ceiling."));
+    setupKnob (outKnob, "output", "OUTPUT", fr ("Gain de sortie, comme le trim du G21 : pour comparer à niveau égal ou ajuster ce qui entre dans le limiteur."));
 
     // header
     presetBox.addItemList (SmoothProcessor::presetNames(), 1);
@@ -55,17 +65,11 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     copyBtn.onClick = [this] { proc.copyToOtherSlot(); };
     addAndMakeVisible (copyBtn);
 
-    phaseBtn.setButtonText ("Rotation de phase");
-    phaseBtn.setTooltip (fr ("Rotation de phase automatique, comme sur le Gyraf G21 : rend les formes d'onde asymétriques (voix, cuivres, kicks) "
-                             "plus symétriques, ce qui abaisse leurs crêtes sans rien écrêter. Laisse-la active."));
-    addAndMakeVisible (phaseBtn);
-    phaseAtt = std::make_unique<ButtonAtt> (proc.apvts, "phase", phaseBtn);
-
-    const char* hpfName[3] = { "Off", "30", "60" };
+    const char* hpfName[3] = { "Off", "25", "35" };
     for (int i = 0; i < 3; ++i)
     {
         hpfBtn[i].setButtonText (hpfName[i]);
-        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection (18 dB/oct, comme sur le G21) : le sub sous cette fréquence ne déclenche pas l'écrêtage et passe intact ; le limiteur s'en occupe."));
+        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection, 25 ou 35 Hz à 18 dB/oct comme sur le G21 : le sub sous cette fréquence ne déclenche pas l'écrêtage et passe intact ; le limiteur s'en occupe."));
         hpfBtn[i].setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 2 ? juce::Button::ConnectedOnRight : 0));
         hpfBtn[i].onClick = [this, i] { setParam ("hpf", (float) i); };
         addAndMakeVisible (hpfBtn[i]);
@@ -84,14 +88,20 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     addAndMakeVisible (tipsBtn);
     tipsAtt = std::make_unique<ButtonAtt> (proc.apvts, "tips", tipsBtn);
 
-    // soft clip modes
-    const char* modeName[3] = { "Clair", "Équilibré", "Rond" };
+    // clip character (like the G21's diode selector) and threshold slope (Clip Range)
+    for (int i = 0; i < 4; ++i)
+    {
+        charBtn[i].setButtonText (charName[i]);
+        charBtn[i].setTooltip (fr (charText[i]));
+        charBtn[i].onClick = [this, i] { setParam ("character", (float) i); };
+        addAndMakeVisible (charBtn[i]);
+    }
     for (int i = 0; i < 3; ++i)
     {
-        modeBtn[i].setButtonText (fr (modeName[i]));
-        modeBtn[i].setTooltip (fr (modeText[i]));
-        modeBtn[i].onClick = [this, i] { setParam ("mode", (float) i); };
-        addAndMakeVisible (modeBtn[i]);
+        slopeBtn[i].setButtonText (slopeName[i]);
+        slopeBtn[i].setTooltip (fr (slopeText[i]));
+        slopeBtn[i].onClick = [this, i] { setParam ("slope", (float) i); };
+        addAndMakeVisible (slopeBtn[i]);
     }
 
     gainMatchBtn.setButtonText ("Gain match");
@@ -157,7 +167,6 @@ void SmoothView::resized()
     place (bypassBtn, 78, 14);
     for (int i = 2; i >= 0; --i) place (hpfBtn[i], 38, i > 0 ? 0 : 6);
     hpfLabel = { x - 62, hy, 62, hh }; x -= 62 + 16;
-    place (phaseBtn, 146, 16);
     place (copyBtn, 58, 8);
     place (abBtn[1], 32, 6);
     place (abBtn[0], 32, 10);
@@ -170,15 +179,15 @@ void SmoothView::resized()
     display = { 312, 98, 772, 282 };
 
     smoothKnob.slider.setBounds (76, 112, 150, 150);
-    ceilKnob.slider.setBounds (93 - 31, 304, 62, 62);
-    outKnob.slider.setBounds (209 - 31, 304, 62, 62);
+    outKnob.slider.setBounds (151 - 31, 304, 62, 62);
 
-    // bottom panel: soft clip mode and output
-    softCol = { 36, 446, 560, 80 };
-    outCol = { 652, 446, 432, 80 };
+    // bottom panel: character, slope, output
+    charCol = { 36, 446, 380, 80 };
+    slopeCol = { 452, 446, 252, 80 };
+    outCol = { 744, 446, 340, 80 };
 
-    const int bw = 110;
-    for (int i = 0; i < 3; ++i) modeBtn[i].setBounds (softCol.getX() + i * (bw + 4), 466, bw, 28);
+    for (int i = 0; i < 4; ++i) charBtn[i].setBounds (charCol.getX() + i * 96, 466, 92, 28);
+    for (int i = 0; i < 3; ++i) slopeBtn[i].setBounds (slopeCol.getX() + i * 84, 466, 80, 28);
 
     gainMatchBtn.setBounds (outCol.getX(), 466, 170, 26);
     deltaBtn.setBounds (outCol.getX(), 494, outCol.getWidth(), 26);
@@ -186,10 +195,12 @@ void SmoothView::resized()
 
 void SmoothView::timerCallback()
 {
-    const int mode = juce::jlimit (0, 2, (int) param ("mode")), hpf = juce::jlimit (0, 2, (int) param ("hpf"));
+    const int chr = juce::jlimit (0, 3, (int) param ("character")), slp = juce::jlimit (0, 2, (int) param ("slope")),
+              hpf = juce::jlimit (0, 2, (int) param ("hpf"));
+    for (int i = 0; i < 4; ++i) charBtn[i].setToggleState (i == chr, juce::dontSendNotification);
     for (int i = 0; i < 3; ++i)
     {
-        modeBtn[i].setToggleState (i == mode, juce::dontSendNotification);
+        slopeBtn[i].setToggleState (i == slp, juce::dontSendNotification);
         hpfBtn[i].setToggleState (i == hpf, juce::dontSendNotification);
     }
     abBtn[0].setToggleState (proc.currentAB == 0, juce::dontSendNotification);
@@ -395,9 +406,6 @@ void SmoothView::paint (juce::Graphics& g)
         g.setColour (ui::ink);
         g.setFont (ui::font (16.0f, 2));
         g.drawText (paramText ("smooth"), b.getCentreX() - 60, b.getBottom() - 2, 120, 22, Justification::centred);
-        const bool ceilOff = param ("ceiling") >= -0.05f;
-        ceilKnob.slider.setAlpha (ceilOff ? 0.55f : 1.0f);
-        drawKnobCaption (g, ceilKnob, 10, 12);
         drawKnobCaption (g, outKnob, 10, 12);
     }
 
@@ -406,17 +414,9 @@ void SmoothView::paint (juce::Graphics& g)
     drawAnalysis (g, display);
 
     // AVANCÉ
-    drawPanel (g, avancePanel, fr ("CARACTÈRE"));
-    caption (g, softCol.withHeight (14), "MODE");
-    {
-        const int mode = jlimit (0, 2, (int) param ("mode"));
-        AttributedString s;
-        s.append (fr (modeText[mode]), ui::font (11.0f, 2), ui::sub);
-        s.setLineSpacing (3.0f);
-        const float tx = (float) modeBtn[2].getRight() + 18.0f, tw = (float) softCol.getRight() - tx;
-        TextLayout tl; tl.createLayout (s, tw);
-        tl.draw (g, { tx, 466.0f, tw, 50.0f });
-    }
+    drawPanel (g, avancePanel, fr ("ÉCRÊTAGE"));
+    caption (g, charCol.withHeight (14), fr ("CARACTÈRE"));
+    caption (g, slopeCol.withHeight (14), "PENTE");
 
     caption (g, outCol.withHeight (14), "SORTIE");
     if (param ("gainmatch") > 0.5f)

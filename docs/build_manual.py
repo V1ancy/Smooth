@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.3"
+VERSION = "1.4"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -68,10 +68,10 @@ P("1. À quoi sert Smooth", h1)
 P("Un limiteur final travaille d'autant mieux que les crêtes qu'il reçoit sont déjà arrondies. Les crêtes les plus "
   "brèves (attaques de caisse claire, consonnes, pointes d'un kick asymétrique) l'obligent à réagir fort et vite, ce qui "
   "s'entend : le mix respire, le grave pompe, les aigus se durcissent.")
-P("Smooth se place juste avant le limiteur et traite ces crêtes à sa place, selon le principe du Gyraf G21. D'abord, une "
+P("Smooth se place juste avant le limiteur et traite ces crêtes à sa place, d'après le concept du Gyraf G21. D'abord, une "
   "<b>rotation de phase</b> rend plus symétriques les formes d'onde déséquilibrées, ce qui abaisse leurs crêtes sans rien "
   "écrêter. Ensuite, ce qui dépasse encore le seuil est <b>écrêté en douceur</b>, avec un seuil qui peut baisser vers les "
-  "aigus pour suivre la pente naturelle du spectre. Rien n'est découpé en bandes et il n'y a aucune constante de temps : "
+  "aigus pour suivre la pente naturelle du spectre. Il n'y a aucune constante de temps : "
   "tout se passe à l'instant, sur ce qui dépasse.")
 P("Le seuil est fixe, comme sur le G21 : seuls les passages qui l'atteignent sont touchés. Sous le seuil, la sortie est "
   "identique au bit près à l'entrée (au retard compensé près), et l'écart entre couplets et refrains est conservé.", note)
@@ -94,7 +94,8 @@ P("<b>1.</b> Insérez Smooth juste avant votre limiteur final (par exemple le Vi
 P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton <b>Smooth</b> jusqu'à ce que la ligne "
   "pointillée ambre de l'écran d'analyse passe juste sous les crêtes. Les parties ambre de la forme d'onde montrent ce "
   "qui est retiré. Un à deux décibels de réduction des crêtes suffisent généralement.")
-P("<b>3.</b> Choisissez le caractère avec <b>Clair</b>, <b>Équilibré</b> ou <b>Rond</b>, en bas de la fenêtre.")
+P("<b>3.</b> En bas de la fenêtre, choisissez le <b>Caractère</b> de la courbe (Net, Ferme, Doux, Rond) et la <b>Pente</b> du seuil "
+  "(Blanc, Rose, Rouge). Avec Tips activé, chaque bouton décrit son caractère au survol.")
 P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match compense la petite perte de niveau, pour juger le son et non le volume. "
   "Écoutez aussi <b>Delta</b> : ce qui est retiré doit rester discret, fait de claquements et de souffle, sans musique "
   "reconnaissable.")
@@ -109,20 +110,22 @@ S.append(PageBreak())
 P("4. Comment ça marche", h1)
 P("Rotation de phase", h2)
 P("Une voix, un cuivre ou un kick produisent souvent des formes d'onde asymétriques : la crête positive est bien plus haute "
-  "que la négative. Un réseau de filtres passe-tout, fixe comme sur le G21, décale la phase des harmoniques entre elles "
+  "que la négative. Un réseau fixe de filtres passe-tout, toujours actif, décale la phase des harmoniques entre elles "
   "sans changer leur niveau. L'onde devient plus symétrique et ses crêtes baissent, souvent de plusieurs décibels, sans "
   "aucune distorsion. Sur des formes déjà symétriques, le gain est nul et la perte reste faible.")
 P("Écrêtage doux à seuil incliné", h2)
 P("Ce qui dépasse encore le seuil est arrondi par une courbe douce, calculée à quatre fois la fréquence d'échantillonnage "
-  "pour éviter tout repliement et contenir les crêtes entre les échantillons. Le seuil peut être incliné : en mode "
-  "Équilibré, il baisse de 3 dB par octave entre 500 Hz et 4 kHz (bruit rose), et de 5 dB par octave en mode Rond (bruit "
-  "rouge). Comme la musique contient naturellement moins d'énergie dans les aigus, chaque zone du spectre est ainsi "
-  "contenue selon son propre niveau, et pas seulement selon celui du grave.")
+  "pour éviter tout repliement et contenir les crêtes entre les échantillons. Comme sur le G21, deux choix séparés "
+  "règlent cet écrêtage. Le <b>Caractère</b> joue le rôle du sélecteur de diodes : de Net à Rond, le coude de la courbe "
+  "s'élargit (0,5 ; 1,5 ; 3,5 puis 7 dB sous le seuil), et l'écrêtage devient plus progressif. La <b>Pente</b> joue le "
+  "rôle du Clip Range : en Blanc, le seuil est le même partout ; en Rose, il baisse de 3 dB par octave entre 500 Hz et "
+  "4 kHz ; en Rouge, de 5 dB par octave. Comme la musique contient naturellement moins d'énergie dans les aigus, chaque "
+  "zone du spectre est ainsi contenue selon son propre niveau.")
 P("Seule la correction est calculée et ajoutée au signal : quand rien ne dépasse, elle vaut exactement zéro et le signal "
   "direct n'est ni filtré ni modifié.")
 P("Le grave, comme sur le G21", h2)
 P("Le grave n'a pas de traitement à part : il passe par le même écrêtage que le reste. Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
-  "la détection, comme le filtre d'entrée du G21 : sous 30 ou 60 Hz, le sub ne déclenche plus l'écrêtage et passe intact. "
+  "la détection, comme le filtre d'entrée du G21 : sous 25 ou 35 Hz, le sub ne déclenche plus l'écrêtage et passe intact. "
   "C'est alors au limiteur de s'en occuper. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
   "ses résonances), il faut un outil dédié, placé en amont.")
 
@@ -132,14 +135,13 @@ table([
     ["Réglage", "Plage", "Rôle"],
     ["Smooth", "Off à −18 dB (défaut −3 dB)", "Seuil fixe, en dB sous 0 dBFS. Plus on tourne vers la droite, plus le seuil descend et plus les "
                                              "crêtes sont lissées. Tout à gauche : Off. Double-clic : valeur par défaut."],
-    ["Ceiling", "−12 dB à Off (défaut −1 dB)", "Plafond de sortie, écrêté en douceur et suréchantillonné. Tout en haut : Off, par exemple sur "
-                                              "un bus ou si le limiteur suit."],
-    ["Output", "−12 à +12 dB", "Gain de sortie, appliqué avant le Ceiling."],
-    ["Rotation de phase", "Marche / arrêt", "Rotation de phase automatique. À laisser active."],
-    ["Coupe-bas", "Off, 30 Hz, 60 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : le sub sous cette fréquence "
+    ["Output", "−12 à +12 dB", "Gain de sortie, comme le trim du G21 : pour comparer à niveau égal ou ajuster ce qui entre dans le limiteur."],
+    ["Coupe-bas", "Off, 25 Hz, 35 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : le sub sous cette fréquence "
                                       "ne déclenche pas l'écrêtage et passe intact."],
-    ["Mode", "Clair, Équilibré, Rond", "Clair : seuil plat et coude net, le plus transparent. Équilibré : seuil rose et écrêtage doux. "
-                                      "Rond : seuil rouge et écrêtage arrondi, plus chaud."],
+    ["Caractère", "Net, Ferme, Doux (défaut), Rond", "Forme de la courbe, du coude le plus franc au plus large. Net : le plus transparent "
+                                                   "sur des crêtes rares, peut durcir si le seuil est bas. Ferme : précis avec un peu de rondeur. "
+                                                   "Doux : le plus polyvalent. Rond : plus chaud et dense, touche aussi des crêtes plus basses."],
+    ["Pente", "Blanc, Rose (défaut), Rouge", "Inclinaison du seuil vers les aigus : 0, −3 ou −5 dB par octave entre 500 Hz et 4 kHz."],
     ["Gain match", "Marche / arrêt", "Compense lentement la perte de niveau due au lissage, pour comparer avec Bypass à niveau égal. "
                                     "N'agit pas sur Output."],
     ["Delta", "Marche / arrêt", "N'écoute que ce que Smooth retire."],
@@ -161,11 +163,10 @@ P("Les relevés en bas résument la dernière fraction de seconde. <b>Crêtes</b
 # ------------------------------------------------------------------ 7
 P("7. Sur le master ou sur un bus", h1)
 P("<b>Master.</b> Placez Smooth en avant-dernier, avant le limiteur. Les crêtes arrivent près de 0 dBFS : un seuil entre "
-  "−1,5 et −5 dB couvre la plupart des cas. Gardez le Ceiling à −1 dB si rien ne suit, ou passez-le sur Off si le "
-  "limiteur s'occupe du plafond.")
+  "−1,5 et −5 dB couvre la plupart des cas. Smooth n'a pas de plafond de sortie : c'est le rôle du limiteur qui suit.")
 P("<b>Bus.</b> Un bus de batterie ou de basse est souvent plus bas que le master : descendez simplement le seuil jusqu'à "
-  "ce que la ligne pointillée frôle les crêtes, et passez le Ceiling sur Off. Sur une basse ou une 808, coupez le coupe-bas "
-  "si vous voulez que le sub soit arrondi lui aussi ; sur un bus de voix, préférez le mode Rond et le coupe-bas à 60 Hz.")
+  "ce que la ligne pointillée frôle les crêtes. Sur une basse ou une 808, coupez le coupe-bas si vous voulez que le sub "
+  "soit arrondi lui aussi ; sur un bus de voix, préférez le caractère Rond, la pente Rouge et le coupe-bas à 35 Hz.")
 P("Le seuil étant fixe, Smooth ne touche jamais aux passages calmes. Si un morceau a de grands écarts de niveau, réglez "
   "le seuil sur son passage le plus fort : les autres passeront intacts.", note)
 
@@ -173,13 +174,13 @@ P("Le seuil étant fixe, Smooth ne touche jamais aux passages calmes. Si un morc
 P("8. Presets d'usine", h1)
 table([
     ["Preset", "Réglages", "Usage"],
-    ["Défaut", "Seuil −3 dB, Équilibré", "Point de départ en mastering."],
-    ["Master transparent", "Seuil −1,5 dB, Clair", "Juste les crêtes les plus brèves, sans couleur."],
-    ["Master dense", "Seuil −5 dB, Équilibré", "Musique chargée, pour aider le limiteur à monter fort."],
-    ["Rond et chaud", "Seuil −3,5 dB, Rond", "Aigus arrondis, rendu plus analogique."],
-    ["Bus batterie", "Seuil −8 dB, Clair, Ceiling Off", "Attaques arrondies sur un bus de batterie."],
-    ["Bus basse / 808", "Seuil −8 dB, coupe-bas Off, Ceiling Off", "Crêtes de basse et de 808 arrondies, sub compris."],
-    ["Bus voix", "Seuil −9 dB, Rond, coupe-bas 60 Hz, Ceiling Off", "Consonnes et éclats de voix adoucis."],
+    ["Défaut", "Seuil −3 dB, Doux, Rose", "Point de départ en mastering."],
+    ["Master transparent", "Seuil −1,5 dB, Ferme, Blanc", "Juste les crêtes les plus brèves, sans couleur."],
+    ["Master dense", "Seuil −5 dB, Doux, Rose", "Musique chargée, pour aider le limiteur à monter fort."],
+    ["Rond et chaud", "Seuil −3,5 dB, Rond, Rouge", "Aigus arrondis, rendu plus analogique."],
+    ["Bus batterie", "Seuil −8 dB, Ferme, Blanc", "Attaques arrondies sur un bus de batterie."],
+    ["Bus basse / 808", "Seuil −8 dB, Doux, Rose, coupe-bas Off", "Crêtes de basse et de 808 arrondies, sub compris."],
+    ["Bus voix", "Seuil −9 dB, Rond, Rouge, coupe-bas 35 Hz", "Consonnes et éclats de voix adoucis."],
 ], [36 * mm, 72 * mm, 62 * mm])
 P("Les presets sur bus supposent un bus qui crête entre −6 et −10 dBFS : ajustez le seuil à votre niveau réel.", small)
 
@@ -189,12 +190,11 @@ table([
     ["Élément", "Valeur"],
     ["Formats", "VST3 (Windows, macOS universel), AU (macOS universel)"],
     ["Canaux", "Stéréo"],
-    ["Latence", "64 échantillons (1,3 ms à 48 kHz), dus au seul suréchantillonnage. Elle est annoncée au DAW, qui la compense."],
+    ["Latence", "32 échantillons (0,7 ms à 48 kHz), dus au seul suréchantillonnage. Elle est annoncée au DAW, qui la compense."],
     ["Suréchantillonnage", "×4 en deux étages demi-bande à phase linéaire, toujours actif, appliqué à la seule correction"],
     ["Rotation de phase", "Quatre passe-tout du deuxième ordre (150, 150, 700 et 700 Hz)"],
-    ["Coupe-bas de détection", "30 ou 60 Hz, Butterworth du troisième ordre (18 dB par octave)"],
-    ["Neutre", "Smooth sur Off, rotation coupée, Gain match coupé et Ceiling sur Off : sortie identique à l'entrée au bit près. Sous le seuil, "
-               "même chose avec tous les autres réglages."],
+    ["Coupe-bas de détection", "25 ou 35 Hz, Butterworth du troisième ordre (18 dB par octave)"],
+    ["Sous le seuil", "Tant que rien n'atteint le début du coude, la correction vaut exactement zéro : seule la rotation de phase s'applique."],
     ["Validation", "Testé à chaque compilation : tests du moteur, pluginval au niveau 10 (Windows et macOS) et validation Audio Unit d'Apple"],
 ], [44 * mm, 126 * mm])
 
@@ -202,13 +202,13 @@ table([
 P("10. Questions fréquentes", h1)
 P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes : regardez la ligne pointillée et descendez "
   "le seuil jusqu'à ce qu'elle frôle les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
-P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le mode Clair est trop net pour la source : "
-  "remontez le seuil d'un ou deux décibels, ou passez en Équilibré ou en Rond. Écoutez le Delta pour repérer ce qui gêne.")
-P("<b>Les aigus sont trop contenus.</b> Passez du mode Rond au mode Équilibré, voire Clair.")
-P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 60 Hz : le sub ne sera plus écrêté du tout.")
-P("<b>Pourquoi garder la rotation de phase ?</b> Elle abaisse les crêtes des sources asymétriques sans aucune distorsion, "
-  "ce qui laisse moins à écrêter. Sur des formes d'onde déjà symétriques, elle peut monter légèrement les crêtes : "
-  "c'est rare en musique, mais vous pouvez comparer en la coupant.")
+P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le caractère Net est trop franc pour la source : "
+  "remontez le seuil d'un ou deux décibels, ou passez en Doux ou en Rond. Écoutez le Delta pour repérer ce qui gêne.")
+P("<b>Les aigus sont trop contenus.</b> Passez la pente de Rouge à Rose, voire Blanc.")
+P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 35 Hz : le sub ne sera plus écrêté du tout.")
+P("<b>Pourquoi la rotation de phase n'a-t-elle pas d'interrupteur ?</b> Elle fait partie du traitement, comme un circuit "
+  "fixe : elle abaisse les crêtes des sources asymétriques sans aucune distorsion, ce qui laisse moins à écrêter. Sur des "
+  "formes d'onde déjà symétriques, elle peut monter légèrement les crêtes.")
 P("<b>Pourquoi n'y a-t-il pas de réglages d'attaque et de relâchement ?</b> L'écrêtage est instantané, comme sur le G21, "
   "et Smooth n'a aucune constante de temps.")
 P("<b>Faut-il un trim d'entrée ?</b> Non : le bouton Smooth est lui-même le seuil. Sur une source plus faible, descendez-le.")

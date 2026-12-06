@@ -64,7 +64,7 @@ int main()
     // 1. neutral (Smooth 0, rotation off, gain match off) = delayed input, bit for bit
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = false; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         auto in = programme (sr, 2.0);
         auto out = run (e, in);
         const int L = e.latency();
@@ -77,7 +77,7 @@ int main()
     // 2. latency reported = measured
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = false; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         Sig in { std::vector<float> (4000, 0.0f), std::vector<float> (4000, 0.0f) }; in.l[10] = in.r[10] = 0.5f;
         auto out = run (e, in);
         int at = -1; for (int i = 0; i < 4000; ++i) if (out.l[(size_t) i] != 0.0f) { at = i; break; }
@@ -92,19 +92,19 @@ int main()
     for (int mode = 0; mode < 3; ++mode)
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 3.0; p.mode = mode; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 3.0; p.slope = mode; p.gainMatch = false; e.setParams (p);
         auto out = run (e, in);
         const int L = e.latency();
         const double po = peak (out.l, a + (size_t) L, b), ro = rms (out.l, a + (size_t) L, b);
         const double crestIn = sm::gainToDb (pin / rin), crestOut = sm::gainToDb (po / ro);
-        char t[96]; std::snprintf (t, sizeof t, "mode %d: crest factor reduced (dB)", mode);
+        char t[96]; std::snprintf (t, sizeof t, "slope %d: crest factor reduced (dB)", mode);
         check (crestIn - crestOut > 0.5 && crestIn - crestOut < 9.0, t, crestIn - crestOut);
-        std::snprintf (t, sizeof t, "mode %d: peak reduction (dB)", mode);
+        std::snprintf (t, sizeof t, "slope %d: peak reduction (dB)", mode);
         check (sm::gainToDb (pin / po) > 0.7, t, sm::gainToDb (pin / po));
-        std::snprintf (t, sizeof t, "mode %d: rms change small (dB)", mode);
+        std::snprintf (t, sizeof t, "slope %d: rms change small (dB)", mode);
         check (std::abs (sm::gainToDb (ro / rin)) < 2.0, t, sm::gainToDb (ro / rin));
         bool finite = true; for (float v : out.l) finite = finite && std::isfinite (v);
-        std::snprintf (t, sizeof t, "mode %d: output finite", mode);
+        std::snprintf (t, sizeof t, "slope %d: output finite", mode);
         check (finite, t);
     }
 
@@ -114,21 +114,12 @@ int main()
         for (double s : { 1.0, 3.0, 6.0, 9.0 })
         {
             sm::Engine e; e.prepare (sr);
-            sm::Engine::Params p; p.smooth = s; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
+            sm::Engine::Params p; p.smooth = s; p.gainMatch = false; e.setParams (p);
             auto out = run (e, in);
             const double red = sm::gainToDb (pin) - sm::gainToDb (peak (out.l, a + (size_t) e.latency(), b));
             mono = mono && red >= prev - 0.05; prev = red;
         }
         check (mono, "peak reduction grows with Smooth", prev);
-    }
-
-    // 5. ceiling holds
-    {
-        sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 1.0; p.ceilingDb = -3.0; p.outDb = 6.0; p.gainMatch = false; e.setParams (p);
-        auto out = run (e, in);
-        const double po = sm::gainToDb (peak (out.l, (size_t) sr, b));
-        check (po < -2.7, "ceiling -3 dB holds with +6 dB output (dBFS)", po);
     }
 
     // 6. phase rotation lowers the peaks of an asymmetric waveform
@@ -143,7 +134,7 @@ int main()
             s.l[i] = s.r[i] = (float) (0.3 * v);
         }
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = true; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = true; p.gainMatch = false; e.setParams (p);
         auto out = run (e, s);
         const double red = sm::gainToDb (peak (s.l, n / 2, n)) - sm::gainToDb (peak (out.l, n / 2, n));
         check (red > 0.8, "phase rotation reduces asymmetric peaks (dB)", red);
@@ -155,16 +146,31 @@ int main()
     {
         const size_t n = (size_t) sr * 2;
         Sig s { std::vector<float> (n), std::vector<float> (n) };
-        for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.95 * std::sin (2 * sm::pi * 35 * (double) i / sr));
+        for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.95 * std::sin (2 * sm::pi * 20 * (double) i / sr));
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 6.0; p.mode = 0; p.detectHpf = 2; p.phaseRotation = false; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.detectHpf = 2; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         auto out = run (e, s);
         const size_t L = (size_t) e.latency();
         double err = 0; for (size_t i = n / 2; i < n; ++i) err = std::max (err, (double) std::abs (out.l[i] - s.l[i - L]));
-        check (err < 0.02, "60 Hz detection low cut: 35 Hz sub passes (max dev.)", err);
+        check (err < 0.02, "35 Hz detection low cut: 20 Hz sub passes (max dev.)", err);
         p.detectHpf = 0; sm::Engine e2; e2.prepare (sr); e2.setParams (p);
         auto out2 = run (e2, s);
         check (sm::gainToDb (peak (out2.l, n / 2, n)) < sm::gainToDb (0.95) - 2.0, "low cut off: the sub is smoothed like the rest (dB)", sm::gainToDb (peak (out2.l, n / 2, n)) - sm::gainToDb (0.95));
+    }
+
+    // 8. characters: the softer the curve, the earlier it starts bending (more change at the same threshold)
+    {
+        double prev = -1; bool mono = true;
+        for (int ch = 0; ch < 4; ++ch)
+        {
+            sm::Engine e; e.prepare (sr);
+            sm::Engine::Params p; p.smooth = 3.0; p.character = ch; p.slope = 0; p.gainMatch = false; p.phaseRotation = false; e.setParams (p);
+            auto out = run (e, in);
+            double diff = 0; const size_t L = (size_t) e.latency();
+            for (size_t i = a; i < b; ++i) diff += std::pow (out.l[i] - in.l[i - L], 2.0);
+            mono = mono && diff > prev; prev = diff;
+        }
+        check (mono, "characters Net -> Rond act progressively more");
     }
 
     // 9. robustness: silence, denormals, extreme levels, other sample rates, odd block sizes
@@ -173,19 +179,19 @@ int main()
         for (double rate : { 44100.0, 96000.0, 192000.0 })
         {
             sm::Engine e; e.prepare (rate);
-            sm::Engine::Params p; p.smooth = 12.0; p.mode = 2; p.ceilingDb = -0.3; e.setParams (p);
+            sm::Engine::Params p; p.smooth = 12.0; p.slope = 2; p.character = 3; e.setParams (p);
             auto s = programme (rate, 1.5, 4.0);   // +12 dB too hot
             for (size_t i = 0; i < 2000; ++i) s.l[i] = s.r[i] = 1e-39f;
             auto out = run (e, s, 333);
-            for (float v : out.l) ok = ok && std::isfinite (v) && std::abs (v) < 1.2f;
+            for (float v : out.l) ok = ok && std::isfinite (v);
         }
-        check (ok, "finite and bounded at 44.1/96/192 kHz, +12 dB input");
+        check (ok, "finite at 44.1/96/192 kHz, +12 dB input");
     }
 
     // 10. delta = what is removed: processed + delta ~ rotated dry
     {
         sm::Engine e1, e2; e1.prepare (sr); e2.prepare (sr);
-        sm::Engine::Params p; p.smooth = 6.0; p.ceilingDb = 0; p.gainMatch = false; p.phaseRotation = false;
+        sm::Engine::Params p; p.smooth = 6.0; p.gainMatch = false; p.phaseRotation = false;
         e1.setParams (p); p.delta = true; e2.setParams (p);
         auto o1 = run (e1, in), o2 = run (e2, in);
         const size_t L = (size_t) e1.latency(); double err = 0;
@@ -196,7 +202,7 @@ int main()
     // 11. fixed threshold: a quiet passage is untouched (bit-exact), a loud one is smoothed
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 3.0; p.mode = 0; p.phaseRotation = false; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 3.0; p.slope = 0; p.character = 1; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         auto quiet = programme (sr, 3.0, 0.15), loud = programme (sr, 3.0, 0.9);
         Sig s { quiet.l, quiet.r };
         s.l.insert (s.l.end(), loud.l.begin(), loud.l.end()); s.r.insert (s.r.end(), loud.r.begin(), loud.r.end());

@@ -6,7 +6,7 @@
 //        y = x + W^-1( clip_T(W x) - W x )
 //      W is the threshold weighting (linear / pink / red tilt + LOW/MID/HIGH offsets). When nothing is
 //      clipped the correction is exactly zero, so the dry path is never filtered.
-//   -> output gain, gain match, ceiling (4x oversampled, correction form too)
+//   -> output gain (trim), gain match
 //
 // Fixed threshold (Smooth, in dB below 0 dBFS), like the G21: only the passages that reach it are touched,
 // quieter passages stay bit-exact. No user time constants.
@@ -307,10 +307,10 @@ public:
     struct Params
     {
         double smooth = 3.0;         // dB below 0 dBFS where peaks start being smoothed (0 = off)
-        int mode = 1;                // 0 Clair (linear, firm knee), 1 Equilibre (pink, soft), 2 Rond (red, round)
-        bool phaseRotation = true;
-        int detectHpf = 1;           // 0 off, 1 30 Hz, 2 60 Hz (18 dB/oct)
-        double ceilingDb = -1.0;     // >= 0 means off
+        int character = 2;           // clip curve, like the G21's diode selector: 0 Net, 1 Ferme, 2 Doux, 3 Rond
+        int slope = 1;               // threshold tilt, like the G21's Clip Range: 0 White (flat), 1 Pink (-3 dB/oct), 2 Red (-5 dB/oct)
+        bool phaseRotation = true;   // always on in the plugin (kept switchable for the tests)
+        int detectHpf = 1;           // 0 off, 1 25 Hz, 2 35 Hz (18 dB/oct), like the G21's input high-pass
         double outDb = 0.0;
         bool gainMatch = true, delta = false, bypass = false;
     };
@@ -334,11 +334,9 @@ public:
             auto& s = ch[c];
             for (auto& a : s.ap) a.reset();
             s.xpDelay.setup (Oversampler4::latencyBase);
-            s.yDelay.setup (Oversampler4::latencyBase);
-            s.dryDelay.setup (2 * Oversampler4::latencyBase);
+            s.dryDelay.setup (Oversampler4::latencyBase);
             s.deltaRefDelay.setup (Oversampler4::latencyBase);
-            s.deltaDelay.setup (Oversampler4::latencyBase);
-            s.osClip.reset(); s.osCeil.reset();
+            s.osClip.reset();
             s.W = s.Winv = Weighting();
             s.hpfA.reset(); s.hpfB.reset();
         }
@@ -353,11 +351,11 @@ public:
         designFilters();
     }
 
-    int latency() const { return 2 * Oversampler4::latencyBase; }   // oversampling only: 64 samples
+    int latency() const { return Oversampler4::latencyBase; }   // oversampling only: 32 samples
 
     void setParams (const Params& p)
     {
-        const bool redesign = ! designed || p.mode != cur.mode || p.detectHpf != cur.detectHpf;
+        const bool redesign = ! designed || p.slope != cur.slope || p.detectHpf != cur.detectHpf;
         cur = p;
         if (redesign) designFilters();
         if (fresh)
@@ -373,10 +371,10 @@ public:
         float* io[2] = { left, right };
         const bool clipOn = cur.smooth > 0.01;
         const double thrTarget = clipOn ? dbToGain (-cur.smooth) : 1e6;   // fixed threshold, like the G21
-        const double kneeDb = cur.mode == 0 ? 1.0 : cur.mode == 1 ? 3.0 : 6.0;
+        static const double kneeTable[4] = { 0.5, 1.5, 3.5, 7.0 };   // dB below the threshold where the curve starts bending
+        const double kneeDb = kneeTable[std::clamp (cur.character, 0, 3)];
         const double kneeLin = dbToGain (-kneeDb);
-        const double ceilLin = cur.ceilingDb >= -0.001 ? 0.0 : dbToGain (cur.ceilingDb);
-        const double outTarget = dbToGain (cur.outDb), ceilKnee = dbToGain (-0.5);
+        const double outTarget = dbToGain (cur.outDb);
         const double cOut = onePoleCoef (20.0, sr), cMix = onePoleCoef (8.0, sr), cThr = onePoleCoef (30.0, sr);
         const double cGm = onePoleCoef (2500.0, sr);
         const int colLen = std::max (1, (int) (sr * 4.0 / scopeCols));
@@ -447,19 +445,8 @@ public:
             for (int c = 0; c < 2; ++c)
             {
                 auto& st = ch[c];
-                const double y2 = yCore[c] * outGain * gm;
-                double rc;
-                if (st.osCeil.feed (y2, ceilLin > 0 ? ceilLin * ceilKnee : 1e30))
-                {
-                    double up4[4], r4[4];
-                    st.osCeil.upFromHistory (up4);
-                    for (int p = 0; p < 4; ++p) r4[p] = softClip (up4[p], ceilLin, ceilKnee) - up4[p];
-                    rc = st.osCeil.down (r4);
-                }
-                else rc = st.osCeil.downZeros();
-                double y3 = st.yDelay.process (y2) + rc;
-                if (ceilLin > 0) y3 = std::clamp (y3, -ceilLin, ceilLin);   // guard for content above 0.45 fs
-                const double dl = st.deltaDelay.process (deltaSig[c]);
+                const double y3 = yCore[c] * outGain * gm;
+                const double dl = deltaSig[c];
                 const double dry = st.dryDelay.process (x[c]);
                 const double wet = cur.delta ? dl : y3;
                 y[c] = wet + bypassMix * (dry - wet);
@@ -522,14 +509,14 @@ private:
         // with the least loss on symmetric material and a low-end delay under 8 ms
         Biquad ap[4], hpfA, hpfB;
         Weighting W, Winv;
-        Delay xpDelay, yDelay, dryDelay, deltaRefDelay, deltaDelay;
-        Oversampler4 osClip, osCeil;
+        Delay xpDelay, dryDelay, deltaRefDelay;
+        Oversampler4 osClip;
     } ch[2];
 
     void designFilters()
     {
-        const double slope = cur.mode == 0 ? 0.0 : cur.mode == 1 ? 3.0 : 5.0;
-        const double hpfF = cur.detectHpf == 2 ? 60.0 : 30.0;
+        const double slope = cur.slope == 0 ? 0.0 : cur.slope == 1 ? 3.0 : 5.0;
+        const double hpfF = cur.detectHpf == 2 ? 35.0 : 25.0;
         // 18 dB/oct Butterworth (1st order + 2nd order Q = 1), like the G21's input low cut
         Biquad hA, hB;
         if (cur.detectHpf != 0)
