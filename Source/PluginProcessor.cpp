@@ -47,7 +47,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmoothProcessor::createLayou
                     .withStringFromValueFunction ([] (float v, int) { return v >= -0.05f ? String ("Off") : num (v, 1) + " dB"; })
                     .withValueFromStringFunction ([] (const String& t) { return t.trim().equalsIgnoreCase ("off") ? 0.0f : jmin (0.0f, parseNum (t)); });
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "smooth", 1 }, "Smooth", NormalisableRange<float> (0, 100, 1), 62.0f, pct));
+    // Smooth = fixed threshold, in dB below 0 dBFS (0 = off); turning right lowers it
+    auto thrAttr = AudioParameterFloatAttributes().withLabel ("dB")
+                       .withStringFromValueFunction ([] (float v, int) { return v < 0.05f ? String ("Off") : num (-v, 1) + " dB"; })
+                       .withValueFromStringFunction ([] (const String& t) { return t.trim().equalsIgnoreCase ("off") ? 0.0f : std::abs (parseNum (t)); });
+    NormalisableRange<float> thrRange (0.0f, 18.0f, 0.1f); thrRange.setSkewForCentre (5.0f);
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "smooth", 2 }, "Smooth (threshold)", thrRange, 3.0f, thrAttr));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "ceiling", 1 }, "Ceiling", NormalisableRange<float> (-12, 0, 0.1f), -1.0f, ceil));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output", NormalisableRange<float> (-12, 12, 0.1f), 0.0f, db (true)));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "mode", 1 }, "Mode", StringArray { "Clair", u8 ("\xc3\x89quilibr\xc3\xa9"), "Rond" }, 1));
@@ -57,7 +62,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmoothProcessor::createLayou
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tight", 1 }, "Tight", NormalisableRange<float> (0, 100, 1), 45.0f, pct));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "phase", 1 }, "Phase Rotation", true));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "hpf", 1 }, "Detection Low Cut", StringArray { "Off", "30 Hz", "60 Hz" }, 1));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "oversampling", 1 }, "Oversampling", true));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "gainmatch", 1 }, "Gain Match", true));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "delta", 1 }, "Delta", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 1 }, "Bypass", false));
@@ -69,7 +73,7 @@ void SmoothProcessor::updateEngineParams()
 {
     auto v = [this] (const char* id) { return (double) apvts.getRawParameterValue (id)->load(); };
     sm::Engine::Params p;
-    p.smooth = v ("smooth") / 100.0;
+    p.smooth = v ("smooth");
     p.mode = juce::jlimit (0, 2, (int) v ("mode"));
     p.lowDb = v ("low"); p.midDb = v ("mid"); p.highDb = v ("high");
     p.tight = v ("tight") / 100.0;
@@ -80,7 +84,6 @@ void SmoothProcessor::updateEngineParams()
     p.gainMatch = v ("gainmatch") > 0.5;
     p.delta = v ("delta") > 0.5;
     p.bypass = v ("bypass") > 0.5;
-    p.oversampling = v ("oversampling") > 0.5;
     engine.setParams (p);
 }
 
@@ -154,12 +157,12 @@ void SmoothProcessor::applyPreset (int index)
 
     switch (index)
     {
-        case 1: set ("smooth", 40); set ("mode", 0); set ("tight", 30); break;
-        case 2: set ("smooth", 80); set ("tight", 55); set ("low", 0.5f); break;
-        case 3: set ("smooth", 65); set ("mode", 2); set ("high", -0.5f); break;
-        case 4: set ("smooth", 70); set ("mode", 0); set ("tight", 60); set ("ceiling", 0); break;
-        case 5: set ("smooth", 55); set ("low", 0.0f); set ("tight", 75); set ("ceiling", 0); set ("hpf", 0); break;
-        case 6: set ("smooth", 50); set ("mode", 2); set ("low", 3.0f); set ("tight", 20); set ("ceiling", 0); set ("hpf", 2); break;
+        case 1: set ("smooth", 1.5f); set ("mode", 0); set ("tight", 30); break;
+        case 2: set ("smooth", 5.0f); set ("tight", 55); set ("low", 0.5f); break;
+        case 3: set ("smooth", 3.5f); set ("mode", 2); set ("high", -0.5f); break;
+        case 4: set ("smooth", 8.0f); set ("mode", 0); set ("tight", 60); set ("ceiling", 0); break;
+        case 5: set ("smooth", 8.0f); set ("low", 0.0f); set ("tight", 75); set ("ceiling", 0); set ("hpf", 0); break;
+        case 6: set ("smooth", 9.0f); set ("mode", 2); set ("low", 3.0f); set ("tight", 20); set ("ceiling", 0); set ("hpf", 2); break;
         default: break;
     }
 }

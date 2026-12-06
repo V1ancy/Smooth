@@ -1,17 +1,18 @@
 // Smooth - pre-limiter peak smoother (Dietcoke audio)
 //
 // Signal flow, per sample (stereo):
-//   phase rotation (all-pass chain, automatic like the Gyraf G21)
-//   -> LOW band control: band-limited lookahead gain (smooth, cycle-length ramps, no IMD)
-//      + Tight (shortens the low tail, keeps the attack) + dynamic resonance bells (filter-bank detection)
+//   phase rotation (fixed all-pass network, automatic like the Gyraf G21)
+//   -> LOW band control: linear-phase low band (no crossover phase shift) with a lookahead gain whose
+//      ramps last at least a cycle (no IMD) + Tight (shortens the low tail, keeps the attack)
+//      + dynamic resonance bells (filter-bank detection)
 //   -> tilted-threshold soft clip, 4x oversampled, in correction form:
 //        y = x + W^-1( clip_T(W x) - W x )
 //      W is the threshold weighting (linear / pink / red tilt + LOW/MID/HIGH offsets). When nothing is
 //      clipped the correction is exactly zero, so the dry path is never filtered.
 //   -> output gain, gain match, ceiling (4x oversampled, correction form too)
 //
-// The threshold follows the programme (slow RMS and peak references), so the same Smooth setting
-// behaves the same on a bus or on the master. No user time constants.
+// Fixed threshold (Smooth, in dB below 0 dBFS), like the G21: only the passages that reach it are touched,
+// quieter passages stay bit-exact. No user time constants.
 #pragma once
 
 #include <algorithm>
@@ -163,11 +164,11 @@ struct Weighting
         int n = 0;
         if (slopeDbPerOct > 0.01)
         {
-            // one first-order section per octave from 250 Hz to ~7 kHz:
+            // one first-order section per octave from 500 Hz to ~4 kHz:
             // zero at f, pole at f * 10^(slope/20) -> average slope = slope dB/oct.
             // Unity in the low end: the programme threshold applies as is to the lows and drops towards the highs.
             const double K = 2.0 * sr, ratio = dbToGain (slopeDbPerOct);
-            for (double f = 250.0; f < 5000.0 && n < maxSections; f *= 2.0, ++n)
+            for (double f = 500.0; f < 3000.0 && n < maxSections; f *= 2.0, ++n)
             {
                 const double fz = f, fp = std::min (f * ratio, 0.45 * sr);
                 const double wz = K * std::tan (pi * fz / sr), wp = K * std::tan (pi * fp / sr);
@@ -188,116 +189,180 @@ private:
     static void copyCoefs (Biquad& d, const Biquad& s) { d.b0 = s.b0; d.b1 = s.b1; d.b2 = s.b2; d.a1 = s.a1; d.a2 = s.a2; }
 };
 
-// ---------------------------------------------------------------- 4x oversampling (linear phase, polyphase)
-// Used in correction form only: the stream that goes up and down is a clip residual, never the music itself.
-struct Oversampler4
-{
-    static constexpr int taps = 129, latencyBase = (taps - 1) / 4;   // 32 base-rate samples, up + down
-    static constexpr int ph = 33;                                     // taps per polyphase branch (padded)
-    std::array<double, taps> h {};
-    alignas (32) double hp[4][ph] {};          // polyphase branches, reversed (oldest first)
-    alignas (32) double xBuf[2 * 64] {};       // base-rate history, written twice -> contiguous windows
-    alignas (32) double vBuf[2 * 256] {};      // oversampled residual history, same trick
-    int xPos = 0, vPos = 0;
+// ---------------------------------------------------------------- 4x oversampling: two half-band stages
+// Used in correction form only: what goes up and down is a clip residual, never the music itself.
+inline double kaiserBessel0 (double x) { double s = 1, t = 1; for (int k = 1; k < 30; ++k) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; }
 
-    Oversampler4()
+// one x2 half-band stage (linear phase). Every other coefficient is zero, which halves the work.
+template <int N>
+struct HalfBand
+{
+    static_assert ((N - 3) % 4 == 0, "half-band length must be 4k + 3");
+    static constexpr int centre = (N - 1) / 2;
+    static constexpr int hist = 64;                 // power of two >= N
+    std::array<double, N> h {};
+    // polyphase branches for up-sampling: branch p uses h[p + 2k]
+    std::vector<std::pair<int, double>> br[2];
+    double l1 = 1.0;
+    double xb[2 * hist] {};   int xp = 0;     // input history for up-sampling (written twice)
+    double vb[2 * hist] {};   int vp = 0;     // input history for down-sampling
+
+    explicit HalfBand (double beta)
     {
-        // Kaiser-windowed sinc, cutoff 0.45 x base rate (0.1125 cycles per oversampled sample)
-        const double fc = 0.45 / 4.0, beta = 8.0;
-        auto bessel0 = [] (double x) { double s = 1, t = 1; for (int k = 1; k < 30; ++k) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; };
         double sum = 0;
-        for (int i = 0; i < taps; ++i)
+        for (int i = 0; i < N; ++i)
         {
-            const double m = i - (taps - 1) / 2.0;
-            const double sinc = m == 0 ? 2 * fc : std::sin (2 * pi * fc * m) / (pi * m);
-            const double r = m / ((taps - 1) / 2.0);
-            h[(size_t) i] = sinc * bessel0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / bessel0 (beta);
+            const double m = i - centre;
+            const double sinc = m == 0 ? 0.5 : std::sin (pi * 0.5 * m) / (pi * m);
+            const double r = m / (double) centre;
+            h[(size_t) i] = sinc * kaiserBessel0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / kaiserBessel0 (beta);
+            if (m != 0 && ((int) std::abs (m)) % 2 == 0) h[(size_t) i] = 0.0;   // exact zeros
             sum += h[(size_t) i];
         }
         for (auto& v : h) v /= sum;
         l1 = 0;
-        for (int p = 0; p < 4; ++p)
+        for (int p = 0; p < 2; ++p)
         {
             double a = 0;
-            for (int k = 0; k < ph; ++k)
-            {
-                const int i = p + 4 * k;
-                const double c = i < taps ? 4.0 * h[(size_t) i] : 0.0;
-                hp[p][ph - 1 - k] = c;      // window index ph-1 is the newest sample
-                a += std::abs (c);
-            }
+            for (int k = 0; p + 2 * k < N; ++k)
+                if (h[(size_t) (p + 2 * k)] != 0.0) { br[p].push_back ({ k, 2.0 * h[(size_t) (p + 2 * k)] }); a += std::abs (2.0 * h[(size_t) (p + 2 * k)]); }
             l1 = std::max (l1, a);
         }
-        l1 *= 1.0001;
     }
 
-    // worst-case gain from base-rate samples to any oversampled value
+    void reset() { std::fill (std::begin (xb), std::end (xb), 0.0); std::fill (std::begin (vb), std::end (vb), 0.0); xp = vp = 0; }
+
+    inline void push (double x) { xp = (xp + 1) & (hist - 1); xb[xp] = x; xb[xp + hist] = x; }
+    // two outputs for the last pushed input
+    inline void up (double* o2) const
+    {
+        const double* w = xb + xp + hist;   // w[-k] = x[n - k]
+        for (int p = 0; p < 2; ++p)
+        {
+            double s = 0;
+            for (const auto& c : br[p]) s += c.second * w[-c.first];
+            o2[p] = s;
+        }
+    }
+    // two inputs in, one output (aligned on the first of the two)
+    inline double down (double v0, double v1)
+    {
+        vp = (vp + 1) & (hist - 1); vb[vp] = v0; vb[vp + hist] = v0;
+        const int first = vp;
+        vp = (vp + 1) & (hist - 1); vb[vp] = v1; vb[vp + hist] = v1;
+        const double* w = vb + first + hist;
+        double s = h[centre] * w[-centre];
+        for (int i = (centre & 1) ? 0 : 1; i < N; i += 2) s += h[(size_t) i] * w[-i];   // non-zero taps: parity opposite to the centre
+        return s;
+    }
+    inline void downSilent() { for (int k = 0; k < 2; ++k) { vp = (vp + 1) & (hist - 1); vb[vp] = 0; vb[vp + hist] = 0; } }
+};
+
+struct Oversampler4
+{
+    static constexpr int latencyBase = 32;     // up + down, base-rate samples
+    HalfBand<55> s1 { 7.86 };                  // base <-> 2x, steep
+    HalfBand<19> s2 { 7.86 };                  // 2x <-> 4x, relaxed
     double l1 = 1.0;
     int zeroRun = 1 << 20, loud = 0;
+    double pad[2] {};                          // 2 samples at 4x make the round trip an integer number of base samples
+    double u2[2] {};                           // 2x values of the current base sample
 
-    void reset()
-    {
-        std::fill (std::begin (xBuf), std::end (xBuf), 0.0);
-        std::fill (std::begin (vBuf), std::end (vBuf), 0.0);
-        xPos = vPos = 0; zeroRun = 1 << 20; loud = 0;
-    }
+    Oversampler4() { l1 = s1.l1 * s2.l1 * 1.0001; }
 
-    static inline double dot (const double* a, const double* b, int n)
-    {
-        double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
-        int i = 0;
-        for (; i + 4 <= n; i += 4) { s0 += a[i] * b[i]; s1 += a[i + 1] * b[i + 1]; s2 += a[i + 2] * b[i + 2]; s3 += a[i + 3] * b[i + 3]; }
-        for (; i < n; ++i) s0 += a[i] * b[i];
-        return (s0 + s1) + (s2 + s3);
-    }
+    void reset() { s1.reset(); s2.reset(); zeroRun = 1 << 20; loud = 0; pad[0] = pad[1] = 0; u2[0] = u2[1] = 0; }
 
     // Feeds one base sample and tells whether the clip residual can be non-zero over the window that the
     // oversampled values depend on (otherwise the residual is exactly zero and nothing needs computing).
     inline bool feed (double x, double clipStart)
     {
-        xPos = (xPos + 1) & 63;
-        xBuf[xPos] = x; xBuf[xPos + 64] = x;
-        if (std::abs (x) * l1 >= clipStart) loud = ph + 1;
+        s1.push (x);
+        s1.up (u2);                 // cheap, keeps the 2x history complete
+        s2.push (u2[0]);
+        s2.push (u2[1]);
+        if (std::abs (x) * l1 >= clipStart) loud = 40;
         else if (loud > 0) --loud;
         return loud > 0;
     }
 
     // after feed(): the 4 oversampled values of the current base sample
-    inline void upFromHistory (double* out4) const
+    inline void upFromHistory (double* out4)
     {
-        // newest sample at xBuf[xPos + 64]; window of ph samples ending there
-        const double* w = xBuf + xPos + 64 - (ph - 1);
-        for (int p = 0; p < 4; ++p) out4[p] = dot (hp[p], w, ph);
+        // s2 history holds ..., u2[0], u2[1]; outputs for u2[0] need the history one step back
+        const int saved = s2.xp;
+        s2.xp = (s2.xp - 1) & (HalfBand<19>::hist - 1);
+        s2.up (out4);
+        s2.xp = saved;
+        s2.up (out4 + 2);
     }
 
-    // used by the tests: plain up-sampling
     inline void up (double x, double* out4) { feed (x, 1e30); upFromHistory (out4); }
 
-    // residual is zero: cheap path
+    inline double down (const double* in4)
+    {
+        // 2-sample delay at 4x
+        const double d0 = pad[0], d1 = pad[1];
+        double a0, a1, a2, a3;
+        a0 = d0; a1 = d1; a2 = in4[0]; a3 = in4[1];
+        pad[0] = in4[2]; pad[1] = in4[3];
+        for (int p = 0; p < 4; ++p) zeroRun = in4[p] == 0.0 ? zeroRun + 1 : 0;
+        const double v0 = s2.down (a0, a1), v1 = s2.down (a2, a3);
+        return s1.down (v0, v1);
+    }
+
     inline double downZeros()
     {
         static const double z[4] = { 0, 0, 0, 0 };
-        if (zeroRun > taps + 4)
-        {
-            for (int p = 0; p < 4; ++p) { vPos = (vPos + 1) & 255; vBuf[vPos] = 0; vBuf[vPos + 256] = 0; }
-            return 0.0;
-        }
+        if (zeroRun > 100) { s2.downSilent(); s2.downSilent(); s1.downSilent(); pad[0] = pad[1] = 0; return 0.0; }
         return down (z);
     }
+};
 
-    // 4 oversampled values in -> 1 base sample out (the value at the first of the 4)
-    inline double down (const double* in4)
+// Linear-phase low band (-6 dB at fc), evaluated every M samples and linearly interpolated: costs little,
+// and being exactly in phase with the delayed input, a gain on it never shifts the phase of anything.
+struct LowFir
+{
+    std::vector<double> h, buf; int len = 1, pos = 0, M = 1, phase = 0, half = 0;
+    double yPrev = 0, yCur = 0;
+
+    // total delay = half + M samples
+    void setup (double sr, double fc, int totalDelay)
     {
-        int first = 0;
-        for (int p = 0; p < 4; ++p)
+        M = std::max (1, (int) std::lround (sr / 6000.0));
+        half = std::max (8, totalDelay - M);
+        len = 2 * half + 1;
+        h.assign ((size_t) len, 0.0);
+        const double beta = 3.4, f = fc / sr;
+        double sum = 0;
+        for (int i = 0; i < len; ++i)
         {
-            vPos = (vPos + 1) & 255;
-            vBuf[vPos] = in4[p]; vBuf[vPos + 256] = in4[p];
-            if (p == 0) first = vPos;
-            zeroRun = in4[p] == 0.0 ? zeroRun + 1 : 0;
+            const double m = i - half, r = m / half;
+            const double sinc = m == 0 ? 2 * f : std::sin (2 * pi * f * m) / (pi * m);
+            h[(size_t) i] = sinc * kaiserBessel0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / kaiserBessel0 (beta);
+            sum += h[(size_t) i];
         }
-        // h is symmetric: window of taps samples ending at 'first'
-        return dot (h.data(), vBuf + first + 256 - (taps - 1), taps);
+        for (auto& v : h) v /= sum;
+        buf.assign ((size_t) (2 * len), 0.0);
+        pos = 0; phase = 0; yPrev = yCur = 0;
+    }
+
+    inline double process (double x)
+    {
+        pos = pos + 1 == len ? 0 : pos + 1;
+        buf[(size_t) pos] = x; buf[(size_t) (pos + len)] = x;
+        if (phase == 0)
+        {
+            // FIR output for the newest sample: window buf[pos+1 .. pos+len] (oldest first); h is symmetric
+            const double* w = buf.data() + pos + 1;
+            double s0 = 0, s1 = 0, s2 = 0, s3 = 0; int i = 0;
+            for (; i + 4 <= len; i += 4) { s0 += h[(size_t) i] * w[i]; s1 += h[(size_t) i + 1] * w[i + 1]; s2 += h[(size_t) i + 2] * w[i + 2]; s3 += h[(size_t) i + 3] * w[i + 3]; }
+            for (; i < len; ++i) s0 += h[(size_t) i] * w[i];
+            yPrev = yCur; yCur = (s0 + s1) + (s2 + s3);
+        }
+        // value M samples ago, between the last two computed outputs
+        const double frac = (double) phase / M;
+        phase = phase + 1 == M ? 0 : phase + 1;
+        return yPrev + frac * (yCur - yPrev);
     }
 };
 
@@ -353,15 +418,15 @@ class Engine
 public:
     struct Params
     {
-        double smooth = 0.62;        // 0..1
+        double smooth = 3.0;         // dB below 0 dBFS where peaks start being smoothed (0 = off)
         int mode = 1;                // 0 Clair (linear, firm knee), 1 Equilibre (pink, soft), 2 Rond (red, round)
         double lowDb = 1.5, midDb = 0.0, highDb = -1.0;   // per-band threshold offsets
         double tight = 0.45;         // 0..1, LOW band
         bool phaseRotation = true;
-        int detectHpf = 1;           // 0 off, 1 30 Hz, 2 60 Hz
+        int detectHpf = 1;           // 0 off, 1 30 Hz, 2 60 Hz (18 dB/oct)
         double ceilingDb = -1.0;     // >= 0 means off
         double outDb = 0.0;
-        bool gainMatch = true, delta = false, bypass = false, oversampling = true;
+        bool gainMatch = true, delta = false, bypass = false;
     };
 
     static constexpr double lowFreq = 110.0;   // LOW / MID split, shared by the LOW controller and the weighting
@@ -380,44 +445,41 @@ public:
     void prepare (double sampleRate)
     {
         sr = sampleRate;
-        la = std::max (8, (int) std::lround (0.012 * sr));
+        la = std::max (16, (int) std::lround (0.010 * sr));   // lookahead of the LOW band = linear-phase split delay
         la += la & 1;
         for (int c = 0; c < 2; ++c)
         {
             auto& s = ch[c];
-            for (int k = 0; k < 3; ++k) s.ap[k].reset();
-            s.lp1 = Biquad::lowpass (lowFreq, std::sqrt (0.5), sr);
+            for (auto& a : s.ap) a.reset();
+            s.lp1 = Biquad::lowpass (lowFreq, std::sqrt (0.5), sr);   // causal estimate, detection only
             s.lp2 = s.lp1;
-            s.hp1 = Biquad::highpass (lowFreq, std::sqrt (0.5), sr);
-            s.hp2 = s.hp1;
-            s.xrDelay.setup (la); s.lowDelay.setup (la);
+            s.lowFir.setup (sr, lowFreq, la);
+            s.xrDelay.setup (la);
             s.xpDelay.setup (Oversampler4::latencyBase);
             s.yDelay.setup (Oversampler4::latencyBase);
             s.dryDelay.setup (la + 2 * Oversampler4::latencyBase);
             s.deltaRefDelay.setup (Oversampler4::latencyBase);
             s.deltaDelay.setup (Oversampler4::latencyBase);
-            s.baseClipDelay.setup (Oversampler4::latencyBase); s.baseCeilDelay.setup (Oversampler4::latencyBase);
+            s.osClip.reset(); s.osCeil.reset();
+            s.W = s.Winv = Weighting();
+            s.hpfA.reset(); s.hpfB.reset();
+            for (auto& b : s.bell) b.reset();
             {   // 1st-order high-pass at 4 kHz to split the clip residual into MID / HIGH activity
                 const double K = 2 * sr, w = K * std::tan (pi * 4000.0 / sr);
                 s.actHp.b0 = K / (K + w); s.actHp.b1 = -K / (K + w); s.actHp.a1 = (w - K) / (K + w); s.actHp.z = 0;
             }
-            s.osClip.reset(); s.osCeil.reset();
-            s.W = s.Winv = s.Wdet = Weighting();
-            s.hpf.reset(); s.hpfDet.reset(); s.hpfDetW.reset();
-            for (auto& b : s.bell) b.reset();
         }
         static const double bankF[nBank] = { 32, 40, 50, 63, 80, 100, 125, 160 };
         for (int b = 0; b < nBank; ++b) { bank[b] = Biquad::bandpass (bankF[b], 4.3, sr); bankPow[b] = 0; }
         for (auto& sl : slot) sl = BellSlot();
         bellCounter = 0;
 
-        pkMaxWin.setup (la); pkWWin.setup (la); peakHoldW = 0;
         lowMin.setup (la);
         box1.setup (la / 2, 1.0); box2.setup (la / 2, 1.0);
-        rmsRef = 0; warmup = (int) (0.4 * sr); peakHold = 0; thr = 1.0;
         gRel = 1.0; envF = envS = 0; tightDb = 0;
-        gmIn = gmOut = 1e-6; gm = 1.0; lowMix = 0.0; outGain = 1.0; bypassMix = cur.bypass ? 1.0 : 0.0; rotMix = cur.phaseRotation ? 1.0 : 0.0;
-        statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0; colN = 0; colInHi = colInLo = colOutHi = colOutLo = 0;
+        gmIn = gmOut = 1e-6; gm = 1.0;
+        statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0; lowRedAcc = 1.0; actMidAcc = actHighAcc = 0;
+        colN = 0; colInHi = colInLo = colOutHi = colOutLo = colPkIn = colPkOut = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
         scope.writeCol = 0;
         for (int i = 0; i < scopeCols; ++i) scope.inHi[i] = scope.inLo[i] = scope.outHi[i] = scope.outLo[i] = scope.red[i] = 0;
@@ -437,27 +499,23 @@ public:
         if (fresh)
         {
             fresh = false;
-            outGain = dbToGain (cur.outDb); lowMix = cur.smooth > 0.001 ? 1.0 : 0.0; bypassMix = cur.bypass ? 1.0 : 0.0; rotMix = cur.phaseRotation ? 1.0 : 0.0;
+            outGain = dbToGain (cur.outDb); bypassMix = cur.bypass ? 1.0 : 0.0; rotMix = cur.phaseRotation ? 1.0 : 0.0;
+            thr = cur.smooth > 0.01 ? dbToGain (-cur.smooth) : 1e6;
         }
     }
 
     void process (float* left, float* right, int n)
     {
         float* io[2] = { left, right };
-        const double s = std::clamp (cur.smooth, 0.0, 1.0);
-        const bool clipOn = s > 0.001;
-        const double crestDb = 17.0 - 10.0 * s;            // programme-relative threshold
-        const double depthDb = 1.0 + 5.0 * s;              // never more than this below the peaks
-        const double tightEff = cur.tight * std::clamp (s / 0.25, 0.0, 1.0);
+        const bool clipOn = cur.smooth > 0.01;
+        const double thrTarget = clipOn ? dbToGain (-cur.smooth) : 1e6;   // fixed threshold, like the G21
+        const double tightEff = std::clamp (cur.tight, 0.0, 1.0);
         constexpr double ln10over20 = 2.302585092994046 / 20.0;
         const double kneeDb = cur.mode == 0 ? 1.0 : cur.mode == 1 ? 3.0 : 6.0;
         const double kneeLin = dbToGain (-kneeDb);
         const double ceilLin = cur.ceilingDb >= -0.001 ? 0.0 : dbToGain (cur.ceilingDb);
         const double outTarget = dbToGain (cur.outDb), ceilKnee = dbToGain (-0.5);
-        const double cOut = onePoleCoef (20.0, sr), cMix = onePoleCoef (8.0, sr);
-        const double cRms = onePoleCoef (1500.0, sr), cRmsFast = onePoleCoef (60.0, sr);
-        const double peakRel = std::pow (10.0, -10.0 / 20.0 / sr);      // -10 dB/s
-        const double cThr = onePoleCoef (3.0, sr);
+        const double cOut = onePoleCoef (20.0, sr), cMix = onePoleCoef (8.0, sr), cThr = onePoleCoef (30.0, sr);
         const double gRelCoef = onePoleCoef (140.0, sr);
         const double cFa = onePoleCoef (5.0, sr), cFr = onePoleCoef (30.0, sr), cSa = onePoleCoef (40.0, sr), cSr = onePoleCoef (800.0, sr);
         const double cTight = onePoleCoef (20.0, sr), cTightUp = onePoleCoef (3.0, sr);
@@ -473,70 +531,56 @@ public:
             outGain = glide (outGain, outTarget, cOut);
             bypassMix = glide (bypassMix, cur.bypass ? 1.0 : 0.0, cMix);
             rotMix = glide (rotMix, cur.phaseRotation ? 1.0 : 0.0, cMix);
-            lowMix = glide (lowMix, clipOn ? 1.0 : 0.0, cMix);
+            // threshold moves smoothly when the knob turns (log domain)
+            if (thr != thrTarget)
+            {
+                if (thr >= 1e5 || thrTarget >= 1e5) thr = thrTarget;
+                else
+                {
+                    thr = std::exp (std::log (thrTarget) + cThr * (std::log (thr) - std::log (thrTarget)));
+                    if (std::abs (thr - thrTarget) < 1e-9) thr = thrTarget;
+                }
+            }
+            const double thrLow = clipOn ? thr * (kneeLin + 0.3 * (1.0 - kneeLin)) * lowThrScale : 1e6;   // lows held in the linear part of the knee: not clipped
 
-            // ---- phase rotation + detection / reference + low band
-            double xr[2], xa[2], dd[2], ddW[2], L[2];
+            // ---- phase rotation, then the low band (causal estimate for detection only)
+            double xr[2], Lc[2];
             for (int c = 0; c < 2; ++c)
             {
                 auto& st = ch[c];
                 double a = x[c];
-                for (int k = 0; k < 3; ++k) a = st.ap[k].process (a);
+                for (auto& f : st.ap) a = f.process (a);
                 xr[c] = x[c] + rotMix * (a - x[c]);
-                dd[c] = st.hpfDet.process (xr[c]);                              // programme reference (raw)
-                ddW[c] = st.hpfDetW.process (st.Wdet.process (xr[c]));          // weighted, for the depth guard
-                // Linkwitz-Riley split: L + H is an all-pass of xr, so L is exactly in phase with the
-                // low end of xa and the LOW gain below acts like a true band gain (no phase smear)
-                L[c] = st.lp2.process (st.lp1.process (xr[c]));
-                const double H = st.hp2.process (st.hp1.process (xr[c]));
-                xa[c] = xr[c] + lowMix * (L[c] + H - xr[c]);
+                Lc[c] = st.lp2.process (st.lp1.process (xr[c]));
             }
 
-            // programme references (stereo linked)
-            const double ms = 0.5 * (dd[0] * dd[0] + dd[1] * dd[1]);
-            if (ms > 1e-8)
-            {
-                const double cr = warmup > 0 ? cRmsFast : cRms;
-                rmsRef = ms + cr * (rmsRef - ms);
-            }
-            if (warmup > 0) --warmup;
-            const double pk = pkMaxWin.process (-std::max (std::abs (dd[0]), std::abs (dd[1])));   // sliding max via min of negatives
-            peakHold = std::max (-pk, peakHold * peakRel);
-            const double pkW = -pkWWin.process (-std::max (std::abs (ddW[0]), std::abs (ddW[1])));
-            peakHoldW = std::max (pkW, peakHoldW * peakRel);
-            double thrTarget = 1e6;
-            if (clipOn && rmsRef > 1e-8)
-                thrTarget = std::max ({ std::sqrt (rmsRef) * dbToGain (crestDb), peakHold * dbToGain (-depthDb),
-                                        peakHoldW * dbToGain (-depthDb - 6.0) });   // highs: never clipped deeper than this
-            thrTarget = std::min (thrTarget, 1e6);
-            // log-domain smoothing, rises before the delayed peak arrives (sliding max covers the lookahead)
-            thr = std::exp (std::log (thrTarget) + cThr * (std::log (thr) - std::log (thrTarget)));
-            const double thrLow = clipOn ? thr * lowThrScale : 1e6;   // same level the clipper would start at on the lows
+            // ---- LOW: required gain (peaks), sliding min, release, two boxes -> smooth ramps over the lookahead
+            const double lm = std::max (std::abs (Lc[0]), std::abs (Lc[1]));
+            const double greq = lm > thrLow ? thrLow / lm : 1.0;
+            const double gm1 = lowMin.process (greq);
+            gRel = gm1 < gRel ? gm1 : gm1 + gRelCoef * (gRel - gm1);
+            if (gRel > 1.0 - 1e-9) gRel = 1.0;
 
-            // ---- LOW: required gain (peaks + Tight), sliding min, release, two boxes -> smooth ramps over the lookahead
-            const double lm = std::max (std::abs (L[0]), std::abs (L[1]));
-            double greq = lm > thrLow ? thrLow / lm : 1.0;
-
-            const double lp = 0.5 * (L[0] * L[0] + L[1] * L[1]);
+            // Tight: shortens the low tail, keeps the attack; only acts when the low end comes near the threshold
+            const double lp = 0.5 * (Lc[0] * Lc[0] + Lc[1] * Lc[1]);
             envF = lp + (lp > envF ? cFa : cFr) * (envF - lp);
             envS = lp + (lp > envS ? cSa : cSr) * (envS - lp);
             double tTarget = 0;
-            if (tightEff > 0 && envS > 1e-10)
+            if (tightEff > 0 && clipOn && envS > 1e-10)
             {
                 const double ratioDb = 10.0 * std::log10 (std::max (envF, 1e-14) / envS);   // < 0 in the tail
-                const double gate = std::clamp ((std::sqrt (envS) / std::min (thrLow, 1e3) - 0.12) / 0.25, 0.0, 1.0);
+                const double gate = std::clamp ((std::sqrt (envS) / thrLow - 0.35) / 0.3, 0.0, 1.0);   // only near the threshold
                 tTarget = std::max (-10.0, std::min (0.0, ratioDb) * 1.2 * tightEff * gate);
             }
-            // Tight is not part of the lookahead minimum (that would carry the tail reduction into the next
-            // attack); it is computed ahead of the delayed audio and recovers fast, so attacks pass untouched
+            // not part of the lookahead minimum (that would carry the tail reduction into the next attack)
             tightDb = tTarget + (tTarget > tightDb ? cTightUp : cTight) * (tightDb - tTarget);
-
-            double gm1 = lowMin.process (greq);
-            gRel = gm1 < gRel ? gm1 : gm1 + gRelCoef * (gRel - gm1);
-            const double gLow = box2.process (box1.process (gRel)) * std::exp (tightDb * ln10over20);
+            if (tightDb > -1e-9) tightDb = 0.0;
+            double gLow = box2.process (box1.process (gRel));
+            if (gLow > 1.0 - 1e-9) gLow = 1.0;
+            gLow *= tightDb == 0.0 ? 1.0 : std::exp (tightDb * ln10over20);
 
             // ---- resonance detection (filter bank on the low band) -> two dynamic bells
-            const double lmono = 0.5 * (L[0] + L[1]);
+            const double lmono = 0.5 * (Lc[0] + Lc[1]);
             for (int b = 0; b < nBank; ++b)
             {
                 const double v = bank[b].process (lmono);
@@ -544,28 +588,20 @@ public:
             }
             if (++bellCounter >= 64) { bellCounter = 0; updateBells (tightEff, thrLow); }
 
-            double xp[2], yCore[2], deltaSig[2];
+            double yCore[2], deltaSig[2];
             for (int c = 0; c < 2; ++c)
             {
                 auto& st = ch[c];
-                const double xrD = st.xrDelay.process (xa[c]);
-                const double LD = st.lowDelay.process (L[c]);
-                double v = xrD + lowMix * (gLow - 1.0) * LD;
+                const double xrD = st.xrDelay.process (xr[c]);
+                const double L = st.lowFir.process (xr[c]);   // linear phase, aligned with xrD
+                double v = gLow == 1.0 ? xrD : xrD + (gLow - 1.0) * L;
                 for (int k = 0; k < nSlots; ++k)
                     if (slot[k].active) v = st.bell[k].process (v);
-                xp[c] = v;
 
                 // ---- tilted-threshold soft clip, 4x, correction form
-                const double d = st.hpf.process (st.W.process (v));
-                double r = 0;
-                if (! cur.oversampling)
-                {
-                    // base-rate clip, same latency
-                    st.osClip.feed (d, 1e30);
-                    r = st.baseClipDelay.process (clipOn ? softClip (d, thr, kneeLin) - d : 0.0);
-                    st.osClip.downZeros();
-                }
-                else if (st.osClip.feed (d, clipOn ? thr * kneeLin : 1e30))
+                const double d = st.hpfB.process (st.hpfA.process (st.W.process (v)));
+                double r;
+                if (st.osClip.feed (d, clipOn ? thr * kneeLin : 1e30))
                 {
                     double up4[4], r4[4];
                     st.osClip.upFromHistory (up4);
@@ -573,7 +609,7 @@ public:
                     r = st.osClip.down (r4);
                 }
                 else r = st.osClip.downZeros();
-                const double xpD = st.xpDelay.process (xp[c]);
+                const double xpD = st.xpDelay.process (v);
                 const double rw = st.Winv.process (r);
                 yCore[c] = xpD + rw;
                 const double rh = st.actHp.process (rw);
@@ -596,14 +632,8 @@ public:
             {
                 auto& st = ch[c];
                 const double y2 = yCore[c] * outGain * gm;
-                double rc = 0;
-                if (! cur.oversampling)
-                {
-                    st.osCeil.feed (y2, 1e30);
-                    rc = st.baseCeilDelay.process (ceilLin > 0 ? softClip (y2, ceilLin, ceilKnee) - y2 : 0.0);
-                    st.osCeil.downZeros();
-                }
-                else if (st.osCeil.feed (y2, ceilLin > 0 ? ceilLin * ceilKnee : 1e30))
+                double rc;
+                if (st.osCeil.feed (y2, ceilLin > 0 ? ceilLin * ceilKnee : 1e30))
                 {
                     double up4[4], r4[4];
                     st.osCeil.upFromHistory (up4);
@@ -629,7 +659,7 @@ public:
                 statDry = std::max (statDry, std::max (std::abs (x[0]), std::abs (x[1])));
                 statRot = std::max (statRot, rA);
                 statOut = std::max (statOut, cA);
-                statDrySq += inP; statOutSq += 0.5 * (yCore[0] * yCore[0] + yCore[1] * yCore[1]);
+                statDrySq += inP; statOutSq += outP;
                 lowRedAcc = std::min (lowRedAcc, gLow);
                 if (++statN >= (int) (sr * 0.35)) publishStats();
 
@@ -653,11 +683,11 @@ public:
         thresholdDb = (float) gainToDb (std::min (thr, 1e3));
     }
 
-    // one-pole glide that lands exactly on the target (keeps the neutral setting bit-exact)
+    // one-pole glide that lands exactly on the target (keeps settings bit-exact)
     static inline double glide (double v, double target, double coef)
     {
         v = target + coef * (v - target);
-        return std::abs (v - target) < 1e-7 ? target : v;
+        return std::abs (v - target) < 1e-7 * std::max (1.0, std::abs (target)) ? target : v;
     }
 
     // soft clip with knee: linear below a = T * knee, then tanh towards T
@@ -675,11 +705,14 @@ private:
 
     struct Channel
     {
-        Biquad ap[3], lp1, lp2, hp1, hp2, hpf, hpfDet, hpfDetW, bell[nSlots];
-        Weighting W, Winv, Wdet;
-        Delay xrDelay, lowDelay, xpDelay, yDelay, dryDelay, deltaRefDelay, deltaDelay, baseClipDelay, baseCeilDelay;
-        FirstOrder actHp;
+        // phase rotation: fixed all-pass network, tuned for the best gain on asymmetric material
+        // with the least loss on symmetric material and a low-end delay under 8 ms
+        Biquad ap[4], lp1, lp2, hpfA, hpfB, bell[nSlots];
+        Weighting W, Winv;
+        LowFir lowFir;
+        Delay xrDelay, xpDelay, yDelay, dryDelay, deltaRefDelay, deltaDelay;
         Oversampler4 osClip, osCeil;
+        FirstOrder actHp;
     } ch[2];
 
     struct BellSlot { bool active = false; double freq = 60, gainDb = 0, targetDb = 0; int band = -1; };
@@ -693,16 +726,22 @@ private:
     {
         const double slope = cur.mode == 0 ? 0.0 : cur.mode == 1 ? 3.0 : 5.0;
         const double hpfF = cur.detectHpf == 2 ? 60.0 : 30.0;
+        // 18 dB/oct Butterworth (1st order + 2nd order Q = 1), like the G21's input low cut
+        Biquad hA, hB;
+        if (cur.detectHpf != 0)
+        {
+            const double K = 2 * sr, w = K * std::tan (pi * hpfF / sr);
+            hA.set (K, -K, 0, K + w, w - K, 0);
+            hB = Biquad::highpass (hpfF, 1.0, sr);
+        }
+        static const double apF[4] = { 150.0, 150.0, 700.0, 700.0 };
         for (int c = 0; c < 2; ++c)
         {
             auto& st = ch[c];
             st.W.design (sr, slope, lowFreq, cur.lowDb, cur.midDb, cur.highDb, false);
-            st.Wdet.design (sr, slope, lowFreq, cur.lowDb, cur.midDb, cur.highDb, false);
             st.Winv.design (sr, slope, lowFreq, cur.lowDb, cur.midDb, cur.highDb, true);
-            Biquad h = cur.detectHpf == 0 ? Biquad() : Biquad::highpass (hpfF, std::sqrt (0.5), sr);
-            copyCoefs (st.hpf, h); copyCoefs (st.hpfDet, h); copyCoefs (st.hpfDetW, h);
-            static const double apF[3] = { 120.0, 240.0, 480.0 };
-            for (int k = 0; k < 3; ++k) copyCoefs (st.ap[k], Biquad::allpass (apF[k], 0.6, sr));
+            copyCoefs (st.hpfA, hA); copyCoefs (st.hpfB, hB);
+            for (int k = 0; k < 4; ++k) copyCoefs (st.ap[k], Biquad::allpass (apF[k], 0.7, sr));
         }
         // raw-level threshold of the LOW band relative to the weighted-domain threshold
         lowThrScale = 1.0 / std::max (1e-6, ch[0].W.magnitude (60.0, sr));
@@ -719,9 +758,8 @@ private:
         for (int b = 0; b < nBank; ++b) { lv[b] = 10.0 * std::log10 (bankPow[b] + 1e-14); sorted[b] = lv[b]; }
         std::sort (sorted, sorted + nBank);
         const double median = 0.5 * (sorted[3] + sorted[4]);
-        const double floorDb = gainToDb (std::min (thrLow, 1e3) * 0.12);   // ignore a quiet low end
+        const double floorDb = gainToDb (std::min (thrLow, 1e3) * 0.3);   // ignore a low end far under the threshold
 
-        // pick the two strongest excesses
         int best[nSlots] = { -1, -1 }; double ex[nSlots] = { 0, 0 };
         for (int b = 0; b < nBank; ++b)
         {
@@ -731,7 +769,7 @@ private:
             else if (e > ex[1]) { ex[1] = e; best[1] = b; }
         }
 
-        for (auto& s : slot) s.targetDb = 0;
+        for (auto& sl : slot) sl.targetDb = 0;
         for (int k = 0; k < nSlots; ++k)
         {
             if (best[k] < 0 || tightEff <= 0) continue;
@@ -747,18 +785,17 @@ private:
         const double step = 6.0 * 64.0 / (0.25 * sr);   // 6 dB per 250 ms
         for (int k = 0; k < nSlots; ++k)
         {
-            auto& s = slot[k];
-            const double d = s.targetDb - s.gainDb;
-            s.gainDb += std::clamp (d, -step, step);
-            const bool was = s.active;
-            s.active = std::abs (s.gainDb) > 0.01 || s.targetDb != 0;
-            if (! s.active)
+            auto& sl = slot[k];
+            sl.gainDb += std::clamp (sl.targetDb - sl.gainDb, -step, step);
+            const bool was = sl.active;
+            sl.active = std::abs (sl.gainDb) > 0.01 || sl.targetDb != 0;
+            if (! sl.active)
             {
-                s.gainDb = 0; s.band = -1;
+                sl.gainDb = 0; sl.band = -1;
                 if (was) for (auto& c : ch) c.bell[k].reset();
                 continue;
             }
-            const auto b = Biquad::peaking (s.freq, 5.0, s.gainDb, sr);
+            const auto b = Biquad::peaking (sl.freq, 5.0, sl.gainDb, sr);
             for (auto& c : ch) copyCoefs (c.bell[k], b);
         }
     }
@@ -778,7 +815,6 @@ private:
             smoothTo (crestInDb, gainToDb (statDry) - gainToDb (std::max (dryRms, 1e-9)));
         }
         smoothTo (lowRedDb, std::max (0.0, -gainToDb (lowRedAcc)));
-        // residual level relative to the programme: > ~ -40 dB means the band is being clipped
         const double ref = std::max (statOutSq, 1e-12);
         midActive = actMidAcc / ref > 1e-4; highActive = actHighAcc / ref > 1e-4;
         actMidAcc = actHighAcc = 0;
@@ -798,14 +834,14 @@ private:
     Params cur;
     bool designed = false, fresh = true;
     double sr = 48000.0;
-    int la = 576;
+    int la = 480;
     double lowThrScale = 1.0;
 
-    SlidingMin pkMaxWin, pkWWin, lowMin;
+    SlidingMin lowMin;
     BoxFilter box1, box2;
-    double rmsRef = 0, peakHold = 0, peakHoldW = 0, thr = 1.0; int warmup = 0;
+    double thr = 1e6;
     double gRel = 1.0, envF = 0, envS = 0, tightDb = 0;
-    double lowMix = 0.0, gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0, rotMix = 1.0;
+    double gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0, rotMix = 1.0;
     double dryOut[2] {};
 
     double actMidAcc = 0, actHighAcc = 0;

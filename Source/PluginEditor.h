@@ -45,8 +45,8 @@ private:
 
     juce::ComboBox presetBox;
     juce::TextButton abBtn[2], copyBtn, bypassBtn { "Bypass" }, hpfBtn[3], modeBtn[3];
-    juce::ToggleButton phaseBtn, osBtn, tipsBtn, gainMatchBtn, deltaBtn;
-    std::unique_ptr<ButtonAtt> phaseAtt, osAtt, tipsAtt, gainMatchAtt, deltaAtt, bypassAtt;
+    juce::ToggleButton phaseBtn, tipsBtn, gainMatchBtn, deltaBtn;
+    std::unique_ptr<ButtonAtt> phaseAtt, tipsAtt, gainMatchAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
 
     juce::Rectangle<int> lissagePanel, analysePanel, avancePanel, display, bandCol, softCol, outCol, hpfLabel;

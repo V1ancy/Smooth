@@ -24,22 +24,22 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     setLookAndFeel (&lnf);
 
     setupKnob (smoothKnob, "smooth", "SMOOTH",
-               fr ("Quantité de lissage. Les crêtes passent d'abord par la rotation de phase, puis sont écrêtées en douceur "
-                   "seulement si nécessaire. Le seuil suit le niveau du morceau : le même réglage se comporte pareil sur un bus "
-                   "ou sur le master. 0 % : rien n'est écrêté."));
+               fr ("Seuil de lissage, en dB sous 0 dBFS. Seules les crêtes qui le dépassent sont adoucies (après la rotation de "
+                   "phase) : les passages plus calmes restent intacts. Place la ligne pointillée de l'Analyse juste sous les crêtes "
+                   "des passages forts. Sur un bus moins fort, descends le seuil. Tout à gauche : Off."));
     setupKnob (ceilKnob, "ceiling", "CEILING",
                fr ("Plafond de sortie, écrêté en douceur et suréchantillonné. Tout en haut : Off (sur un bus, par exemple)."));
     setupKnob (outKnob, "output", "OUTPUT", fr ("Gain de sortie, appliqué avant le Ceiling."));
     setupKnob (bandKnob[0], "low", "LOW",
                fr ("Seuil du grave (sous 110 Hz), relatif au seuil général. Le grave n'est pas écrêté : il est contenu par un gain "
-                   "qui anticipe chaque crête et varie sur la durée d'un cycle, sans distorsion d'intermodulation. Valeur positive : "
-                   "le grave est moins contenu."));
+                   "qui anticipe chaque crête et varie sur la durée d'un cycle, sans intermodulation. Le grave est séparé en phase "
+                   "linéaire : aucune rotation de phase ajoutée. Valeur positive : le grave est moins contenu."));
     setupKnob (bandKnob[1], "mid", "MID", fr ("Seuil du médium (110 Hz à 4 kHz), relatif au seuil général. Valeur positive : moins d'écrêtage."));
     setupKnob (bandKnob[2], "high", "HIGH", fr ("Seuil de l'aigu (au-dessus de 4 kHz), relatif au seuil général. Valeur négative : les aigus sont contenus plus tôt."));
     setupKnob (tightKnob, "tight", "TIGHT",
                fr ("Resserre le grave : raccourcit la queue des kicks et des basses qui traînent, sans toucher à l'attaque. "
                    "Les notes qui résonnent (détectées par un banc de filtres) sont aussi atténuées avec des filtres en cloche "
-                   "dynamiques. Agit plus fort quand le grave est haut par rapport au seuil."));
+                   "dynamiques. N'agit que quand le grave approche le seuil."));
 
     // header
     presetBox.addItemList (SmoothProcessor::presetNames(), 1);
@@ -81,11 +81,6 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
         addAndMakeVisible (hpfBtn[i]);
     }
 
-    osBtn.setButtonText ("Oversampling");
-    osBtn.setTooltip (fr ("Écrêtage et Ceiling suréchantillonnés ×4 : pas de repliement, crêtes inter-échantillons contenues. "
-                          "Désactivé : plus léger pour le processeur, même latence."));
-    addAndMakeVisible (osBtn);
-    osAtt = std::make_unique<ButtonAtt> (proc.apvts, "oversampling", osBtn);
 
     bypassBtn.setClickingTogglesState (true);
     bypassBtn.setColour (juce::TextButton::buttonOnColourId, ui::bypassOn);
@@ -170,7 +165,6 @@ void SmoothView::resized()
     auto place = [&] (juce::Component& c, int w, int gap) { x -= w; c.setBounds (x, hy, w, hh); x -= gap; };
     place (tipsBtn, 54, 12);
     place (bypassBtn, 78, 14);
-    place (osBtn, 112, 14);
     for (int i = 2; i >= 0; --i) place (hpfBtn[i], 38, i > 0 ? 0 : 6);
     hpfLabel = { x - 62, hy, 62, hh }; x -= 62 + 16;
     place (phaseBtn, 146, 16);
@@ -346,7 +340,7 @@ void SmoothView::drawAnalysis (juce::Graphics& g, juce::Rectangle<int> d)
 
     // programme threshold (as seen by the low end)
     const float thr = Decibels::decibelsToGain (e.thresholdDb.load());
-    if (thr < 1.05f && param ("smooth") > 0.5f)
+    if (thr < 1.05f && param ("smooth") > 0.01f)
     {
         const float ty = yOf (thr);
         g.setColour (ui::amber.withAlpha (0.55f));

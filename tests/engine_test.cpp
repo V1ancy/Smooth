@@ -2,6 +2,7 @@
 #include "Engine.h"
 #include <cstdio>
 #include <cstdint>
+#include <complex>
 
 static int failures = 0;
 static void check (bool ok, const char* what, double v = 0)
@@ -92,7 +93,7 @@ int main()
     for (int mode = 0; mode < 3; ++mode)
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0.8; p.mode = mode; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 3.0; p.mode = mode; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
         auto out = run (e, in);
         const int L = e.latency();
         const double po = peak (out.l, a + (size_t) L, b), ro = rms (out.l, a + (size_t) L, b);
@@ -100,9 +101,9 @@ int main()
         char t[96]; std::snprintf (t, sizeof t, "mode %d: crest factor reduced (dB)", mode);
         check (crestIn - crestOut > 0.5 && crestIn - crestOut < 9.0, t, crestIn - crestOut);
         std::snprintf (t, sizeof t, "mode %d: peak reduction (dB)", mode);
-        check (sm::gainToDb (pin / po) > 1.0, t, sm::gainToDb (pin / po));
+        check (sm::gainToDb (pin / po) > 0.7, t, sm::gainToDb (pin / po));
         std::snprintf (t, sizeof t, "mode %d: rms change small (dB)", mode);
-        check (std::abs (sm::gainToDb (ro / rin)) < 1.5, t, sm::gainToDb (ro / rin));
+        check (std::abs (sm::gainToDb (ro / rin)) < 2.0, t, sm::gainToDb (ro / rin));
         bool finite = true; for (float v : out.l) finite = finite && std::isfinite (v);
         std::snprintf (t, sizeof t, "mode %d: output finite", mode);
         check (finite, t);
@@ -111,7 +112,7 @@ int main()
     // 4. more Smooth = more reduction (monotonic)
     {
         double prev = -1; bool mono = true;
-        for (double s : { 0.2, 0.5, 0.8, 1.0 })
+        for (double s : { 1.0, 3.0, 6.0, 9.0 })
         {
             sm::Engine e; e.prepare (sr);
             sm::Engine::Params p; p.smooth = s; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
@@ -125,7 +126,7 @@ int main()
     // 5. ceiling holds
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0.3; p.ceilingDb = -3.0; p.outDb = 6.0; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 1.0; p.ceilingDb = -3.0; p.outDb = 6.0; p.gainMatch = false; e.setParams (p);
         auto out = run (e, in);
         const double po = sm::gainToDb (peak (out.l, (size_t) sr, b));
         check (po < -2.7, "ceiling -3 dB holds with +6 dB output (dBFS)", po);
@@ -162,7 +163,7 @@ int main()
             s.l[i] = s.r[i] = (float) (0.9 * env * std::sin (2 * sm::pi * 50 * t) + 0.05 * std::sin (2 * sm::pi * 1000 * t));
         }
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 1.0; p.mode = 0; p.ceilingDb = 0; p.gainMatch = false; p.tight = 0; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 4.0; p.mode = 0; p.ceilingDb = 0; p.gainMatch = false; p.tight = 0; e.setParams (p);
         auto out = run (e, s);
         // measure 50 / 150 Hz in the middle of a loud burst (after settling)
         const size_t from = (size_t) (sr * 3.04) + (size_t) e.latency(), len = (size_t) (sr * 0.1);
@@ -186,7 +187,7 @@ int main()
                 s.l[i] = s.r[i] = (float) (0.7 * std::exp (-tb * 2.0) * std::sin (ph) + 0.02 * std::sin (2 * sm::pi * 3000 * t));
             }
             sm::Engine e; e.prepare (sr);
-            sm::Engine::Params p; p.smooth = 0.5; p.tight = tight; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
+            sm::Engine::Params p; p.smooth = 4.0; p.tight = tight; p.ceilingDb = 0; p.gainMatch = false; e.setParams (p);
             auto out = run (e, s);
             const size_t L = (size_t) e.latency(), beat = (size_t) sr * 4;
             attackDb = sm::gainToDb (peak (out.l, beat + L, beat + L + (size_t) (0.03 * sr)));
@@ -204,7 +205,7 @@ int main()
         for (double rate : { 44100.0, 96000.0, 192000.0 })
         {
             sm::Engine e; e.prepare (rate);
-            sm::Engine::Params p; p.smooth = 1.0; p.mode = 2; p.tight = 1.0; p.ceilingDb = -0.3; e.setParams (p);
+            sm::Engine::Params p; p.smooth = 12.0; p.mode = 2; p.tight = 1.0; p.ceilingDb = -0.3; e.setParams (p);
             auto s = programme (rate, 1.5, 4.0);   // +12 dB too hot
             for (size_t i = 0; i < 2000; ++i) s.l[i] = s.r[i] = 1e-39f;
             auto out = run (e, s, 333);
@@ -216,29 +217,45 @@ int main()
     // 10. delta = what is removed: processed + delta ~ rotated dry
     {
         sm::Engine e1, e2; e1.prepare (sr); e2.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0.8; p.ceilingDb = 0; p.gainMatch = false; p.phaseRotation = false;
+        sm::Engine::Params p; p.smooth = 6.0; p.ceilingDb = 0; p.gainMatch = false; p.phaseRotation = false;
         e1.setParams (p); p.delta = true; e2.setParams (p);
         auto o1 = run (e1, in), o2 = run (e2, in);
-        // reference: the input through the LOW split's all-pass (L + H of the Linkwitz-Riley pair), delayed
-        auto lp = sm::Biquad::lowpass (sm::Engine::lowFreq, std::sqrt (0.5), sr), hp = sm::Biquad::highpass (sm::Engine::lowFreq, std::sqrt (0.5), sr);
-        sm::Biquad l1 = lp, l2 = lp, h1 = hp, h2 = hp;
-        std::vector<double> ref (in.l.size());
-        for (size_t i = 0; i < in.l.size(); ++i) ref[i] = l2.process (l1.process (in.l[i])) + h2.process (h1.process (in.l[i]));
         const size_t L = (size_t) e1.latency(); double err = 0;
-        for (size_t i = a; i < b; ++i) err = std::max (err, std::abs (o1.l[i] + o2.l[i] - ref[i - L]));
+        for (size_t i = a; i < b; ++i) err = std::max (err, (double) std::abs (o1.l[i] + o2.l[i] - in.l[i - L]));
         check (err < 1e-5, "processed + delta = dry", err);
     }
 
-    // 11. oversampling off: same latency, still reduces peaks
+    // 11. fixed threshold: a quiet passage is untouched (bit-exact), a loud one is smoothed
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0.8; p.ceilingDb = 0; p.gainMatch = false; p.oversampling = false; e.setParams (p);
-        auto out = run (e, in);
-        check (sm::gainToDb (pin / peak (out.l, a + (size_t) e.latency(), b)) > 1.0, "oversampling off: peaks reduced (dB)", sm::gainToDb (pin / peak (out.l, a + (size_t) e.latency(), b)));
-        sm::Engine e2; e2.prepare (sr); p.smooth = 0; p.phaseRotation = false; e2.setParams (p);
-        Sig im { std::vector<float> (3000, 0.0f), std::vector<float> (3000, 0.0f) }; im.l[5] = 0.5f;
-        auto o = run (e2, im); int at = -1; for (int i = 0; i < 3000; ++i) if (o.l[(size_t) i] != 0.0f) { at = i; break; }
-        check (at - 5 == e2.latency(), "oversampling off: same latency", at - 5);
+        sm::Engine::Params p; p.smooth = 3.0; p.mode = 0; p.phaseRotation = false; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        auto quiet = programme (sr, 3.0, 0.15), loud = programme (sr, 3.0, 0.9);
+        Sig s { quiet.l, quiet.r };
+        s.l.insert (s.l.end(), loud.l.begin(), loud.l.end()); s.r.insert (s.r.end(), loud.r.begin(), loud.r.end());
+        auto out = run (e, s);
+        const size_t L = (size_t) e.latency(), n3 = (size_t) (sr * 3);
+        double err = 0;
+        for (size_t i = L; i < n3; ++i) err = std::max (err, (double) std::abs (out.l[i] - s.l[i - L]));
+        check (err == 0.0, "quiet passage under the threshold: bit-exact", err);
+        const double red = sm::gainToDb (peak (s.l, n3 + (size_t) sr, 2 * n3)) - sm::gainToDb (peak (out.l, n3 + (size_t) sr + L, 2 * n3));
+        check (red > 1.5, "loud passage: peaks smoothed (dB)", red);
+    }
+
+    // 12. LOW split is phase-linear: a gain on the low band does not smear the phase (sub reduced, 1 kHz untouched)
+    {
+        const size_t n = (size_t) sr * 2;
+        Sig s { std::vector<float> (n), std::vector<float> (n) };
+        for (size_t i = 0; i < n; ++i) { const double t = (double) i / sr; s.l[i] = s.r[i] = (float) (0.95 * std::sin (2 * sm::pi * 40 * t) + 0.02 * std::sin (2 * sm::pi * 1000 * t)); }
+        sm::Engine e; e.prepare (sr);
+        sm::Engine::Params p; p.smooth = 3.0; p.mode = 0; p.tight = 0; p.phaseRotation = false; p.gainMatch = false; p.ceilingDb = 0; e.setParams (p);
+        auto out = run (e, s);
+        const size_t L = (size_t) e.latency(), from = n / 2, len = (size_t) sr / 2;
+        auto tone = [&] (const std::vector<float>& v, size_t off, double f) { double re = 0, im = 0; for (size_t i = 0; i < len; ++i) { const double w = 2 * sm::pi * f * (double) i / sr; re += v[off + i] * std::cos (w); im += v[off + i] * std::sin (w); } return std::complex<double> (re, im) * (2.0 / (double) len); };
+        const auto in1k = tone (s.l, from - L, 1000), out1k = tone (out.l, from, 1000);
+        const auto in40 = tone (s.l, from - L, 40), out40 = tone (out.l, from, 40);
+        check (std::abs (sm::gainToDb (std::abs (out1k) / std::abs (in1k))) < 0.05, "1 kHz level kept (dB)", sm::gainToDb (std::abs (out1k) / std::abs (in1k)));
+        check (std::abs (std::arg (out40 / in40)) < 0.02, "40 Hz phase unchanged (rad)", std::arg (out40 / in40));
+        check (sm::gainToDb (std::abs (out40) / std::abs (in40)) < -0.5, "40 Hz reduced (dB)", sm::gainToDb (std::abs (out40) / std::abs (in40)));
     }
 
     std::printf (failures ? "\n%d FAILURE(S)\n" : "\nall good\n", failures);
