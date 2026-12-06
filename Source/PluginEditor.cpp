@@ -30,11 +30,6 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     setupKnob (ceilKnob, "ceiling", "CEILING",
                fr ("Plafond de sortie, écrêté en douceur et suréchantillonné. Tout en haut : Off (sur un bus, par exemple)."));
     setupKnob (outKnob, "output", "OUTPUT", fr ("Gain de sortie, appliqué avant le Ceiling."));
-    setupKnob (bandKnob[0], "low", "LOW",
-               fr ("Seuil du grave (sous 110 Hz), relatif au seuil général. Valeur positive : le grave est moins écrêté. "
-                   "Pour que le sub ne déclenche pas du tout l'écrêtage, utilise le coupe-bas de détection."));
-    setupKnob (bandKnob[1], "mid", "MID", fr ("Seuil du médium (110 Hz à 4 kHz), relatif au seuil général. Valeur positive : moins d'écrêtage."));
-    setupKnob (bandKnob[2], "high", "HIGH", fr ("Seuil de l'aigu (au-dessus de 4 kHz), relatif au seuil général. Valeur négative : les aigus sont contenus plus tôt."));
 
     // header
     presetBox.addItemList (SmoothProcessor::presetNames(), 1);
@@ -171,27 +166,21 @@ void SmoothView::resized()
     // ---- panels
     lissagePanel = { 20, 70, 262, 326 };
     analysePanel = { 296, 70, 804, 326 };
-    avancePanel = { 20, 410, 1080, 182 };
+    avancePanel = { 20, 410, 1080, 122 };
     display = { 312, 98, 772, 282 };
 
     smoothKnob.slider.setBounds (76, 112, 150, 150);
     ceilKnob.slider.setBounds (93 - 31, 304, 62, 62);
     outKnob.slider.setBounds (209 - 31, 304, 62, 62);
 
-    // advanced columns
-    bandCol = { 36, 446, 445, 140 };
-    softCol = { 509, 446, 304, 140 };
-    outCol = { 841, 446, 243, 140 };
-    for (int b = 0; b < 3; ++b)
-    {
-        bandArea[b] = { bandCol.getX() + b * 148, bandCol.getY(), 148, 140 };
-        bandKnob[b].slider.setBounds (bandArea[b].getCentreX() - 32, 486, 64, 64);
-    }
+    // bottom panel: soft clip mode and output
+    softCol = { 36, 446, 560, 80 };
+    outCol = { 652, 446, 432, 80 };
 
-    const int bw = (softCol.getWidth() - 8) / 3;
-    for (int i = 0; i < 3; ++i) modeBtn[i].setBounds (softCol.getX() + i * (bw + 4), 488, bw, 28);
+    const int bw = 110;
+    for (int i = 0; i < 3; ++i) modeBtn[i].setBounds (softCol.getX() + i * (bw + 4), 466, bw, 28);
 
-    gainMatchBtn.setBounds (outCol.getX(), 466, outCol.getWidth(), 26);
+    gainMatchBtn.setBounds (outCol.getX(), 466, 170, 26);
     deltaBtn.setBounds (outCol.getX(), 494, outCol.getWidth(), 26);
 }
 
@@ -417,40 +406,16 @@ void SmoothView::paint (juce::Graphics& g)
     drawAnalysis (g, display);
 
     // AVANCÉ
-    drawPanel (g, avancePanel, fr ("AVANCÉ"), fr ("réglages fins, à laisser par défaut la plupart du temps"));
-    caption (g, bandCol.withHeight (14), fr ("ÉCRÊTAGE PAR BANDE"));
-    const char* bandTitle[3] = { "LOW", "MID", "HIGH" };
-    const char* bandRange[3] = { "< 110 Hz", "110 Hz – 4 kHz", "> 4 kHz" };
-    const bool active[3] = { proc.engine.lowActive.load(), proc.engine.midActive.load(), proc.engine.highActive.load() };
-    for (int b = 0; b < 3; ++b)
-    {
-        auto a = bandArea[b];
-        const auto f = ui::font (10.0f, 3, 0.12f);
-        const float tw2 = GlyphArrangement::getStringWidth (f, bandTitle[b]);
-        const float cx = (float) a.getCentreX() + 7.0f;
-        drawLed (g, { cx - tw2 * 0.5f - 9.0f, 477.0f }, active[b] && param ("bypass") < 0.5f);
-        g.setColour (ui::ink);
-        g.setFont (f);
-        g.drawText (bandTitle[b], (int) (cx - tw2 * 0.5f) - 1, 470, (int) tw2 + 4, 14, Justification::centredLeft);
-        auto kb = bandKnob[b].slider.getBounds();
-        g.setFont (ui::font (11.5f, 2));
-        g.drawText (paramText (bandKnob[b].paramId), kb.getCentreX() - 70, kb.getBottom() + 1, 140, 16, Justification::centred);
-        g.setColour (ui::sub);
-        g.setFont (ui::font (10.5f, 1));
-        g.drawText (fr (bandRange[b]), kb.getCentreX() - 70, kb.getBottom() + 18, 140, 14, Justification::centred);
-    }
-
-    caption (g, softCol.withHeight (14), "SOFT CLIP");
-    g.setColour (ui::sub);
-    g.setFont (ui::font (11.0f, 2));
-    g.drawText ("Mode", softCol.getX(), 468, 100, 14, Justification::centredLeft);
+    drawPanel (g, avancePanel, fr ("CARACTÈRE"));
+    caption (g, softCol.withHeight (14), "MODE");
     {
         const int mode = jlimit (0, 2, (int) param ("mode"));
         AttributedString s;
         s.append (fr (modeText[mode]), ui::font (11.0f, 2), ui::sub);
         s.setLineSpacing (3.0f);
-        TextLayout tl; tl.createLayout (s, (float) softCol.getWidth());
-        tl.draw (g, { (float) softCol.getX(), 526.0f, (float) softCol.getWidth(), 60.0f });
+        const float tx = (float) modeBtn[2].getRight() + 18.0f, tw = (float) softCol.getRight() - tx;
+        TextLayout tl; tl.createLayout (s, tw);
+        tl.draw (g, { tx, 466.0f, tw, 50.0f });
     }
 
     caption (g, outCol.withHeight (14), "SORTIE");
@@ -458,6 +423,6 @@ void SmoothView::paint (juce::Graphics& g)
     {
         g.setColour (ui::sub);
         g.setFont (ui::font (11.0f, 2));
-        g.drawText (fr ("Compensation : ") + num (proc.engine.gainMatchDb.load(), 1, true) + " dB", outCol.getX() + 17, 526, outCol.getWidth(), 14, Justification::centredLeft);
+        g.drawText (fr ("Compensation : ") + num (proc.engine.gainMatchDb.load(), 1, true) + " dB", outCol.getX() + 180, 472, 200, 14, Justification::centredLeft);
     }
 }

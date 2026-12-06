@@ -10,7 +10,7 @@ class SmoothView : public juce::Component, private juce::Timer
 public:
     explicit SmoothView (SmoothProcessor&);
     ~SmoothView() override;
-    static constexpr int baseW = 1120, baseH = 610;
+    static constexpr int baseW = 1120, baseH = 552;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -41,7 +41,7 @@ private:
     SmoothProcessor& proc;
     HardwareLookAndFeel lnf;
 
-    Knob smoothKnob, ceilKnob, outKnob, bandKnob[3];
+    Knob smoothKnob, ceilKnob, outKnob;
 
     juce::ComboBox presetBox;
     juce::TextButton abBtn[2], copyBtn, bypassBtn { "Bypass" }, hpfBtn[3], modeBtn[3];
@@ -49,8 +49,7 @@ private:
     std::unique_ptr<ButtonAtt> phaseAtt, tipsAtt, gainMatchAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
 
-    juce::Rectangle<int> lissagePanel, analysePanel, avancePanel, display, bandCol, softCol, outCol, hpfLabel;
-    juce::Rectangle<int> bandArea[3];
+    juce::Rectangle<int> lissagePanel, analysePanel, avancePanel, display, softCol, outCol, hpfLabel;
 
     // smoothed values for display
     float meterIn = -100, meterOut = -100;

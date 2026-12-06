@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.2"
+VERSION = "1.3"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -94,14 +94,14 @@ P("<b>1.</b> Insérez Smooth juste avant votre limiteur final (par exemple le Vi
 P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton <b>Smooth</b> jusqu'à ce que la ligne "
   "pointillée ambre de l'écran d'analyse passe juste sous les crêtes. Les parties ambre de la forme d'onde montrent ce "
   "qui est retiré. Un à deux décibels de réduction des crêtes suffisent généralement.")
-P("<b>3.</b> Choisissez le caractère avec <b>Clair</b>, <b>Équilibré</b> ou <b>Rond</b>.")
+P("<b>3.</b> Choisissez le caractère avec <b>Clair</b>, <b>Équilibré</b> ou <b>Rond</b>, en bas de la fenêtre.")
 P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match compense la petite perte de niveau, pour juger le son et non le volume. "
   "Écoutez aussi <b>Delta</b> : ce qui est retiré doit rester discret, fait de claquements et de souffle, sans musique "
   "reconnaissable.")
 P("<b>5.</b> Réglez ensuite votre limiteur comme d'habitude : il devrait avoir moins de travail, pomper moins et laisser "
   "le grave plus stable à volume égal.")
 S.append(Spacer(1, 6))
-S.append(Image(os.path.join(HERE, "interface.png"), width=170 * mm, height=170 * mm * 610 / 1120))
+S.append(Image(os.path.join(HERE, "interface.png"), width=170 * mm, height=170 * mm * 552 / 1120))
 P("L'interface de Smooth, avec un kick, une caisse claire et du médium.", small)
 
 # ------------------------------------------------------------------ 4
@@ -121,8 +121,7 @@ P("Ce qui dépasse encore le seuil est arrondi par une courbe douce, calculée �
 P("Seule la correction est calculée et ajoutée au signal : quand rien ne dépasse, elle vaut exactement zéro et le signal "
   "direct n'est ni filtré ni modifié.")
 P("Le grave, comme sur le G21", h2)
-P("Le grave n'a pas de traitement à part : il passe par le même écrêtage que le reste, avec son propre décalage de seuil "
-  "(LOW). Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
+P("Le grave n'a pas de traitement à part : il passe par le même écrêtage que le reste. Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
   "la détection, comme le filtre d'entrée du G21 : sous 30 ou 60 Hz, le sub ne déclenche plus l'écrêtage et passe intact. "
   "C'est alors au limiteur de s'en occuper. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
   "ses résonances), il faut un outil dédié, placé en amont.")
@@ -139,10 +138,6 @@ table([
     ["Rotation de phase", "Marche / arrêt", "Rotation de phase automatique. À laisser active."],
     ["Coupe-bas", "Off, 30 Hz, 60 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : le sub sous cette fréquence "
                                       "ne déclenche pas l'écrêtage et passe intact."],
-    ["LOW", "−6 à +6 dB (défaut +1,5)", "Seuil du grave (sous 110 Hz), relatif à Smooth. Valeur positive : le grave est moins écrêté."],
-    ["MID", "−6 à +6 dB (défaut 0)", "Seuil du médium (110 Hz à 4 kHz), relatif à Smooth."],
-    ["HIGH", "−6 à +6 dB (défaut −1)", "Seuil de l'aigu (au-dessus de 4 kHz), relatif à Smooth. Valeur négative : les aigus sont "
-                                      "contenus plus tôt."],
     ["Mode", "Clair, Équilibré, Rond", "Clair : seuil plat et coude net, le plus transparent. Équilibré : seuil rose et écrêtage doux. "
                                       "Rond : seuil rouge et écrêtage arrondi, plus chaud."],
     ["Gain match", "Marche / arrêt", "Compense lentement la perte de niveau due au lissage, pour comparer avec Bypass à niveau égal. "
@@ -162,8 +157,6 @@ P("Les relevés en bas résument la dernière fraction de seconde. <b>Crêtes</b
   "<b>Rotation</b> la part due à la rotation de phase, <b>Écrêtage</b> la part due à l'écrêtage, et "
   "<b>Crest out</b> l'écart entre crête et niveau moyen à la sortie. Les vumètres IN et OUT affichent les crêtes d'entrée "
   "et de sortie.")
-P("Dans la section Avancé, les voyants <b>LOW</b>, <b>MID</b> et <b>HIGH</b> s'allument quand la bande travaille "
-  "réellement, c'est-à-dire quand l'écrêtage retire quelque chose dans cette zone du spectre.")
 
 # ------------------------------------------------------------------ 7
 P("7. Sur le master ou sur un bus", h1)
@@ -172,7 +165,7 @@ P("<b>Master.</b> Placez Smooth en avant-dernier, avant le limiteur. Les crêtes
   "limiteur s'occupe du plafond.")
 P("<b>Bus.</b> Un bus de batterie ou de basse est souvent plus bas que le master : descendez simplement le seuil jusqu'à "
   "ce que la ligne pointillée frôle les crêtes, et passez le Ceiling sur Off. Sur une basse ou une 808, coupez le coupe-bas "
-  "si vous voulez que le sub soit arrondi lui aussi ; sur un bus de voix, préférez le mode Rond et un LOW positif.")
+  "si vous voulez que le sub soit arrondi lui aussi ; sur un bus de voix, préférez le mode Rond et le coupe-bas à 60 Hz.")
 P("Le seuil étant fixe, Smooth ne touche jamais aux passages calmes. Si un morceau a de grands écarts de niveau, réglez "
   "le seuil sur son passage le plus fort : les autres passeront intacts.", note)
 
@@ -182,11 +175,11 @@ table([
     ["Preset", "Réglages", "Usage"],
     ["Défaut", "Seuil −3 dB, Équilibré", "Point de départ en mastering."],
     ["Master transparent", "Seuil −1,5 dB, Clair", "Juste les crêtes les plus brèves, sans couleur."],
-    ["Master dense", "Seuil −5 dB, Équilibré, LOW +0,5", "Musique chargée, pour aider le limiteur à monter fort."],
-    ["Rond et chaud", "Seuil −3,5 dB, Rond, HIGH −0,5", "Aigus arrondis, rendu plus analogique."],
+    ["Master dense", "Seuil −5 dB, Équilibré", "Musique chargée, pour aider le limiteur à monter fort."],
+    ["Rond et chaud", "Seuil −3,5 dB, Rond", "Aigus arrondis, rendu plus analogique."],
     ["Bus batterie", "Seuil −8 dB, Clair, Ceiling Off", "Attaques arrondies sur un bus de batterie."],
-    ["Bus basse / 808", "Seuil −8 dB, LOW 0, coupe-bas Off, Ceiling Off", "Crêtes de basse et de 808 arrondies, sub compris."],
-    ["Bus voix", "Seuil −9 dB, Rond, LOW +3, coupe-bas 60 Hz, Ceiling Off", "Consonnes et éclats de voix adoucis."],
+    ["Bus basse / 808", "Seuil −8 dB, coupe-bas Off, Ceiling Off", "Crêtes de basse et de 808 arrondies, sub compris."],
+    ["Bus voix", "Seuil −9 dB, Rond, coupe-bas 60 Hz, Ceiling Off", "Consonnes et éclats de voix adoucis."],
 ], [36 * mm, 72 * mm, 62 * mm])
 P("Les presets sur bus supposent un bus qui crête entre −6 et −10 dBFS : ajustez le seuil à votre niveau réel.", small)
 
@@ -211,9 +204,8 @@ P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes :
   "le seuil jusqu'à ce qu'elle frôle les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
 P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le mode Clair est trop net pour la source : "
   "remontez le seuil d'un ou deux décibels, ou passez en Équilibré ou en Rond. Écoutez le Delta pour repérer ce qui gêne.")
-P("<b>Les aigus sont trop contenus.</b> Montez HIGH, ou passez du mode Rond au mode Équilibré, voire Clair.")
-P("<b>Le grave perd du poids ou grésille.</b> Montez LOW, ou passez le coupe-bas de détection à 60 Hz pour que le sub ne "
-  "soit plus écrêté du tout.")
+P("<b>Les aigus sont trop contenus.</b> Passez du mode Rond au mode Équilibré, voire Clair.")
+P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 60 Hz : le sub ne sera plus écrêté du tout.")
 P("<b>Pourquoi garder la rotation de phase ?</b> Elle abaisse les crêtes des sources asymétriques sans aucune distorsion, "
   "ce qui laisse moins à écrêter. Sur des formes d'onde déjà symétriques, elle peut monter légèrement les crêtes : "
   "c'est rare en musique, mais vous pouvez comparer en la coupant.")

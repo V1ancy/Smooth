@@ -115,75 +115,43 @@ struct FirstOrder
     }
 };
 
-// Threshold weighting W (or its exact inverse): gain * low shelf * high shelf * tilt sections.
-// A rising tilt lowers the clip threshold towards the highs (pink: -3 dB/oct, red: -5 dB/oct).
+// Threshold weighting W (or its exact inverse): a rising tilt that lowers the clip threshold towards the
+// highs (pink: -3 dB/oct, red: -5 dB/oct). Unity in the low end.
 struct Weighting
 {
     static constexpr int maxSections = 8;
-    double gain = 1.0;
-    Biquad lowShelf, highShelf;
     FirstOrder tilt[maxSections];
     int nTilt = 0;
 
     inline double process (double x)
     {
-        double y = lowShelf.process (x * gain);
-        y = highShelf.process (y);
-        for (int i = 0; i < nTilt; ++i) y = tilt[i].process (y);
-        return y;
-    }
-
-    double magnitude (double f, double sr) const
-    {
-        double m = gain * lowShelf.magnitude (f, sr) * highShelf.magnitude (f, sr);
-        for (int i = 0; i < nTilt; ++i) m *= tilt[i].magnitude (f, sr);
-        return m;
+        for (int i = 0; i < nTilt; ++i) x = tilt[i].process (x);
+        return x;
     }
 
     // keeps filter states, only replaces coefficients
-    void design (double sr, double slopeDbPerOct, double lowFreq, double offLowDb, double offMidDb, double offHighDb, bool inverse)
+    void design (double sr, double slopeDbPerOct, bool inverse)
     {
-        // a threshold raised by +x dB in a band means the weighting is -x dB there
-        const double sign = inverse ? 1.0 : -1.0;
-        gain = dbToGain (sign * offMidDb);
-        Biquad ls = Biquad::lowShelf (lowFreq, sign * (offLowDb - offMidDb), sr);
-        Biquad hs = Biquad::highShelf (4000.0, sign * (offHighDb - offMidDb), sr);
-        // the shelves are designed with +/-dB, which already makes them exact inverses of each other up to
-        // numerical precision; swapping coefficients makes the inverse exact
-        if (inverse)
-        {
-            Biquad lsF = Biquad::lowShelf (lowFreq, -(offLowDb - offMidDb), sr);
-            Biquad hsF = Biquad::highShelf (4000.0, -(offHighDb - offMidDb), sr);
-            ls.setInverseOf (lsF); hs.setInverseOf (hsF);
-        }
-        copyCoefs (lowShelf, ls); copyCoefs (highShelf, hs);
-
         int n = 0;
         if (slopeDbPerOct > 0.01)
         {
             // one first-order section per octave from 500 Hz to ~4 kHz:
-            // zero at f, pole at f * 10^(slope/20) -> average slope = slope dB/oct.
-            // Unity in the low end: the programme threshold applies as is to the lows and drops towards the highs.
+            // zero at f, pole at f * 10^(slope/20) -> average slope = slope dB/oct
             const double K = 2.0 * sr, ratio = dbToGain (slopeDbPerOct);
             for (double f = 500.0; f < 3000.0 && n < maxSections; f *= 2.0, ++n)
             {
                 const double fz = f, fp = std::min (f * ratio, 0.45 * sr);
                 const double wz = K * std::tan (pi * fz / sr), wp = K * std::tan (pi * fp / sr);
                 // H(s) = (s + wz) / (s + wp) * (wp / wz)  (unity at DC, rising)
-                double B0 = K + wz, B1 = -K + wz, A0 = K + wp, A1 = -K + wp;
-                const double g = wp / wz;
-                FirstOrder s;
-                if (! inverse) { s.b0 = g * B0 / A0; s.b1 = g * B1 / A0; s.a1 = A1 / A0; }
-                else           { s.b0 = A0 / (g * B0); s.b1 = A1 / (g * B0); s.a1 = B1 / B0; }
-                tilt[n].b0 = s.b0; tilt[n].b1 = s.b1; tilt[n].a1 = s.a1;
+                const double B0 = K + wz, B1 = -K + wz, A0 = K + wp, A1 = -K + wp, g = wp / wz;
+                auto& t = tilt[n];
+                if (! inverse) { t.b0 = g * B0 / A0; t.b1 = g * B1 / A0; t.a1 = A1 / A0; }
+                else           { t.b0 = A0 / (g * B0); t.b1 = A1 / (g * B0); t.a1 = B1 / B0; }
             }
         }
         for (int i = n; i < maxSections; ++i) tilt[i].z = 0;
         nTilt = n;
     }
-
-private:
-    static void copyCoefs (Biquad& d, const Biquad& s) { d.b0 = s.b0; d.b1 = s.b1; d.b2 = s.b2; d.a1 = s.a1; d.a2 = s.a2; }
 };
 
 // ---------------------------------------------------------------- 4x oversampling: two half-band stages
@@ -340,7 +308,6 @@ public:
     {
         double smooth = 3.0;         // dB below 0 dBFS where peaks start being smoothed (0 = off)
         int mode = 1;                // 0 Clair (linear, firm knee), 1 Equilibre (pink, soft), 2 Rond (red, round)
-        double lowDb = 1.5, midDb = 0.0, highDb = -1.0;   // per-band threshold offsets
         bool phaseRotation = true;
         int detectHpf = 1;           // 0 off, 1 30 Hz, 2 60 Hz (18 dB/oct)
         double ceilingDb = -1.0;     // >= 0 means off
@@ -348,7 +315,6 @@ public:
         bool gainMatch = true, delta = false, bypass = false;
     };
 
-    static constexpr double lowFreq = 110.0;   // LOW / MID edge of the threshold weighting
     static constexpr int scopeCols = 560;
 
     // ---- analysis for the editor (written on the audio thread, read on the GUI thread)
@@ -359,7 +325,6 @@ public:
     } scope;
     std::atomic<float> peakRedDb { 0 }, rotationDb { 0 }, clipDb { 0 }, crestOutDb { 0 }, crestInDb { 0 },
                        meterInDb { -100 }, meterOutDb { -100 }, gainMatchDb { 0 }, thresholdDb { 0 };
-    std::atomic<bool> lowActive { false }, midActive { false }, highActive { false };
 
     void prepare (double sampleRate)
     {
@@ -376,15 +341,9 @@ public:
             s.osClip.reset(); s.osCeil.reset();
             s.W = s.Winv = Weighting();
             s.hpfA.reset(); s.hpfB.reset();
-            {   // 1st-order high-pass at 4 kHz to split the clip residual into MID / HIGH activity
-                const double K = 2 * sr, w = K * std::tan (pi * 4000.0 / sr);
-                s.actHp.b0 = K / (K + w); s.actHp.b1 = -K / (K + w); s.actHp.a1 = (w - K) / (K + w); s.actHp.z = 0;
-                const double wl = K * std::tan (pi * lowFreq / sr);   // 1st-order low-pass at 110 Hz for LOW activity
-                s.actLp.b0 = wl / (K + wl); s.actLp.b1 = wl / (K + wl); s.actLp.a1 = (wl - K) / (K + wl); s.actLp.z = 0;
-            }
         }
         gmIn = gmOut = 1e-6; gm = 1.0;
-        statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0; actLowAcc = actMidAcc = actHighAcc = 0;
+        statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
         colN = 0; colInHi = colInLo = colOutHi = colOutLo = colPkIn = colPkOut = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
         scope.writeCol = 0;
@@ -398,8 +357,7 @@ public:
 
     void setParams (const Params& p)
     {
-        const bool redesign = ! designed || p.mode != cur.mode || p.lowDb != cur.lowDb || p.midDb != cur.midDb
-                              || p.highDb != cur.highDb || p.detectHpf != cur.detectHpf;
+        const bool redesign = ! designed || p.mode != cur.mode || p.detectHpf != cur.detectHpf;
         cur = p;
         if (redesign) designFilters();
         if (fresh)
@@ -472,8 +430,6 @@ public:
                 const double xpD = st.xpDelay.process (v);
                 const double rw = st.Winv.process (r);
                 yCore[c] = xpD + rw;
-                const double rh = st.actHp.process (rw), rl = st.actLp.process (rw);
-                actHighAcc += rh * rh; actLowAcc += rl * rl; actMidAcc += (rw - rh - rl) * (rw - rh - rl);
                 deltaSig[c] = st.deltaRefDelay.process (v) - yCore[c];
             }
 
@@ -568,7 +524,6 @@ private:
         Weighting W, Winv;
         Delay xpDelay, yDelay, dryDelay, deltaRefDelay, deltaDelay;
         Oversampler4 osClip, osCeil;
-        FirstOrder actHp, actLp;
     } ch[2];
 
     void designFilters()
@@ -587,8 +542,8 @@ private:
         for (int c = 0; c < 2; ++c)
         {
             auto& st = ch[c];
-            st.W.design (sr, slope, lowFreq, cur.lowDb, cur.midDb, cur.highDb, false);
-            st.Winv.design (sr, slope, lowFreq, cur.lowDb, cur.midDb, cur.highDb, true);
+            st.W.design (sr, slope, false);
+            st.Winv.design (sr, slope, true);
             copyCoefs (st.hpfA, hA); copyCoefs (st.hpfB, hB);
             for (int k = 0; k < 4; ++k) copyCoefs (st.ap[k], Biquad::allpass (apF[k], 0.7, sr));
         }
@@ -611,10 +566,6 @@ private:
             smoothTo (crestOutDb, gainToDb (statOut) - gainToDb (std::max (outRms, 1e-9)));
             smoothTo (crestInDb, gainToDb (statDry) - gainToDb (std::max (dryRms, 1e-9)));
         }
-        // residual level relative to the programme: above about -40 dB the band is being clipped
-        const double ref = std::max (statOutSq, 1e-12);
-        lowActive = actLowAcc / ref > 1e-4; midActive = actMidAcc / ref > 1e-4; highActive = actHighAcc / ref > 1e-4;
-        actLowAcc = actMidAcc = actHighAcc = 0;
         statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
     }
 
@@ -635,7 +586,6 @@ private:
     double gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0, rotMix = 1.0;
     double dryOut[2] {};
 
-    double actLowAcc = 0, actMidAcc = 0, actHighAcc = 0;
     int statN = 0; double statDry = 0, statRot = 0, statOut = 0, statOutSq = 0, statDrySq = 0;
     int colN = 0; double colInHi = 0, colInLo = 0, colOutHi = 0, colOutLo = 0, colPkIn = 0, colPkOut = 0;
     double meterIn = 0, meterOut = 0, meterFall = 0.99985;
