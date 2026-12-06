@@ -1,7 +1,7 @@
 // Offline checks of the Smooth engine (no JUCE): c++ -O2 -std=c++17 -ISource tests/engine_test.cpp
 #include "Engine.h"
 #include <cstdio>
-#include <random>
+#include <cstdint>
 
 static int failures = 0;
 static void check (bool ok, const char* what, double v = 0)
@@ -38,7 +38,8 @@ static Sig programme (double sr, double seconds, double gain = 0.5)
 {
     const size_t n = (size_t) (sr * seconds);
     Sig s { std::vector<float> (n), std::vector<float> (n) };
-    std::mt19937 rng (7); std::normal_distribution<double> nd (0, 1);
+    uint32_t seed = 12345u;   // own generator: identical noise on every platform
+    auto nd = [&seed] { double a = 0; for (int k = 0; k < 4; ++k) { seed = seed * 1664525u + 1013904223u; a += (seed >> 8) / 16777216.0 - 0.5; } return a * 1.732; };
     double hp = 0, ph = 0;
     for (size_t i = 0; i < n; ++i)
     {
@@ -47,7 +48,7 @@ static Sig programme (double sr, double seconds, double gain = 0.5)
         ph += 2 * sm::pi * f / sr;
         const double kick = std::exp (-tb * 6.0) * (std::sin (ph) + 0.35 * std::abs (std::sin (ph)));   // asymmetric, long tail
         const double bass = 0.25 * std::sin (2 * sm::pi * 82.4 * t);
-        const double nz = nd (rng); hp = 0.6 * (nz - hp);
+        const double nz = nd(); hp = 0.6 * (nz - hp);
         const double hat = (std::fmod (t, 0.125) < 0.02 ? 0.35 : 0.06) * hp;
         const double mid = 0.15 * std::sin (2 * sm::pi * 440 * t) * (0.6 + 0.4 * std::sin (2 * sm::pi * 0.7 * t));
         s.l[i] = (float) (gain * (kick + bass + hat + mid));
