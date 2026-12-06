@@ -44,6 +44,7 @@ jobs:
           path: |
             build/Smooth_artefacts/Release/VST3
             build/Smooth_artefacts/Release/AU
+            docs/Smooth_Manuel.pdf
           if-no-files-found: error
 
       - name: Validate VST3 with pluginval (Windows)
