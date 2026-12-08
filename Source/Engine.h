@@ -4,12 +4,15 @@
 //   phase rotation (fixed all-pass network, automatic like the Gyraf G21)
 //   -> tilted-threshold soft clip, 4x oversampled, in correction form:
 //        y = x + W^-1( clip_T(W x) - W x )
-//      W is the threshold weighting (linear / pink / red tilt + LOW/MID/HIGH offsets). When nothing is
-//      clipped the correction is exactly zero, so the dry path is never filtered.
+//      W is the threshold weighting (white / pink / red tilt). When nothing is clipped the correction is
+//      exactly zero, so the dry path is never filtered.
+//      Detection low cut: complementary split. The low band is a 3rd-order low-pass L, and the clipper sees
+//      W x - L(W x). Everything above the cut reaches the clipper with no phase shift, so the kick and the
+//      808 are smoothed normally; only what is really under the cut passes untouched.
 //   -> output gain (trim), gain match
 //
-// Fixed threshold (Smooth, in dB below 0 dBFS), like the G21: only the passages that reach it are touched,
-// quieter passages stay bit-exact. No user time constants.
+// Fixed threshold (Smooth, in dB below 0 dBFS), like the G21: only the passages that reach it are clipped.
+// The phase rotation is always on (like the G21), so even at Off the waveform is rotated. No user time constants.
 #pragma once
 
 #include <algorithm>
@@ -300,6 +303,11 @@ struct Delay
 
 inline double onePoleCoef (double ms, double sr) { return ms <= 0 ? 0.0 : std::exp (-1000.0 / (ms * sr)); }
 
+// detection low cut positions: 25/35 Hz keep the sub out (G21), 60 Hz leaves the kick and 808 fundamentals
+// alone, 100 Hz leaves the whole low end alone (only the body and the top are smoothed)
+constexpr int numDetectCut = 5;
+inline double detectCutHz (int i) { static const double t[numDetectCut] = { 0, 25, 35, 60, 100 }; return t[std::clamp (i, 0, numDetectCut - 1)]; }
+
 // ---------------------------------------------------------------- engine
 class Engine
 {
@@ -310,7 +318,7 @@ public:
         int character = 2;           // clip curve, like the G21's diode selector: 0 Net, 1 Ferme, 2 Doux, 3 Rond
         int slope = 1;               // threshold tilt, like the G21's Clip Range: 0 White (flat), 1 Pink (-3 dB/oct), 2 Red (-5 dB/oct)
         bool phaseRotation = true;   // always on in the plugin (kept switchable for the tests)
-        int detectHpf = 1;           // 0 off, 1 25 Hz, 2 35 Hz (18 dB/oct), like the G21's input high-pass
+        int detectHpf = 1;           // detection low cut: 0 off, 1 25 Hz, 2 35 Hz, 3 60 Hz, 4 100 Hz (see detectCutHz)
         double outDb = 0.0;
         bool gainMatch = true, delta = false, bypass = false;
     };
@@ -355,8 +363,10 @@ public:
 
     void setParams (const Params& p)
     {
-        const bool redesign = ! designed || p.slope != cur.slope || p.detectHpf != cur.detectHpf;
+        const bool redesign = ! designed || p.detectHpf != cur.detectHpf;
         cur = p;
+        slopeTarget = slopeDb (cur.slope);
+        if (! designed || fresh) { const bool changed = slopeNow != slopeTarget; slopeNow = slopeTarget; if (changed && ! redesign) designFilters(); }
         if (redesign) designFilters();
         if (fresh)
         {
@@ -377,6 +387,7 @@ public:
         const double outTarget = dbToGain (cur.outDb);
         const double cOut = onePoleCoef (20.0, sr), cMix = onePoleCoef (8.0, sr), cThr = onePoleCoef (30.0, sr);
         const double cGm = onePoleCoef (2500.0, sr);
+        const double cSlope = onePoleCoef (40.0 / 16.0, sr);   // applied every 16 samples
         const int colLen = std::max (1, (int) (sr * 4.0 / scopeCols));
 
         for (int i = 0; i < n; ++i)
@@ -385,6 +396,13 @@ public:
             if (! std::isfinite (x[0])) x[0] = 0;
             if (! std::isfinite (x[1])) x[1] = 0;
 
+            // Pente: the tilt glides over ~40 ms (coefficients refreshed every 16 samples), no click
+            if (slopeNow != slopeTarget && (i & 15) == 0)
+            {
+                slopeNow = glide (slopeNow, slopeTarget, cSlope);
+                if (std::abs (slopeNow - slopeTarget) < 0.01) slopeNow = slopeTarget;
+                for (auto& st : ch) { st.W.design (sr, slopeNow, false); st.Winv.design (sr, slopeNow, true); }
+            }
             outGain = glide (outGain, outTarget, cOut);
             bypassMix = glide (bypassMix, cur.bypass ? 1.0 : 0.0, cMix);
             rotMix = glide (rotMix, cur.phaseRotation ? 1.0 : 0.0, cMix);
@@ -415,7 +433,8 @@ public:
                 const double v = xr[c];
 
                 // ---- tilted-threshold soft clip, 4x, correction form
-                const double d = st.hpfB.process (st.hpfA.process (st.W.process (v)));
+                const double wv = st.W.process (v);
+                const double d = cur.detectHpf != 0 ? wv - st.hpfB.process (st.hpfA.process (wv)) : wv;
                 double r;
                 if (st.osClip.feed (d, clipOn ? thr * kneeLin : 1e30))
                 {
@@ -515,15 +534,15 @@ private:
 
     void designFilters()
     {
-        const double slope = cur.slope == 0 ? 0.0 : cur.slope == 1 ? 3.0 : 5.0;
-        const double hpfF = cur.detectHpf == 2 ? 35.0 : 25.0;
-        // 18 dB/oct Butterworth (1st order + 2nd order Q = 1), like the G21's input low cut
+        const double slope = slopeNow;
+        const double cutF = detectCutHz (cur.detectHpf);
+        // low band of the complementary split: 18 dB/oct Butterworth low-pass (1st order + 2nd order Q = 1)
         Biquad hA, hB;
         if (cur.detectHpf != 0)
         {
-            const double K = 2 * sr, w = K * std::tan (pi * hpfF / sr);
-            hA.set (K, -K, 0, K + w, w - K, 0);
-            hB = Biquad::highpass (hpfF, 1.0, sr);
+            const double K = 2 * sr, w = K * std::tan (pi * cutF / sr);
+            hA.set (w, w, 0, K + w, w - K, 0);
+            hB = Biquad::lowpass (cutF, 1.0, sr);
         }
         static const double apF[4] = { 150.0, 150.0, 700.0, 700.0 };
         for (int c = 0; c < 2; ++c)
@@ -532,11 +551,13 @@ private:
             st.W.design (sr, slope, false);
             st.Winv.design (sr, slope, true);
             copyCoefs (st.hpfA, hA); copyCoefs (st.hpfB, hB);
+            if (cur.detectHpf == 0) { st.hpfA.reset(); st.hpfB.reset(); }
             for (int k = 0; k < 4; ++k) copyCoefs (st.ap[k], Biquad::allpass (apF[k], 0.7, sr));
         }
         designed = true;
     }
 
+    static double slopeDb (int s) { return s == 0 ? 0.0 : s == 1 ? 3.0 : 5.0; }
     static void copyCoefs (Biquad& d, const Biquad& s) { d.b0 = s.b0; d.b1 = s.b1; d.b2 = s.b2; d.a1 = s.a1; d.a2 = s.a2; }
 
     void publishStats()
@@ -569,7 +590,7 @@ private:
     Params cur;
     bool designed = false, fresh = true;
     double sr = 48000.0;
-    double thr = 1e6;
+    double thr = 1e6, slopeNow = 3.0, slopeTarget = 3.0;
     double gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0, rotMix = 1.0;
     double dryOut[2] {};
 

@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.4"
+VERSION = "1.5"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -126,7 +126,9 @@ P("Seule la correction est calculée et ajoutée au signal : quand rien ne dépa
 P("Le grave, comme sur le G21", h2)
 P("Le grave n'a pas de traitement à part : il passe par le même écrêtage que le reste. Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
   "la détection, comme le filtre d'entrée du G21 : sous 25 ou 35 Hz, le sub ne déclenche plus l'écrêtage et passe intact. "
-  "C'est alors au limiteur de s'en occuper. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
+  "À 60 Hz, la fondamentale du kick et de la 808 est épargnée elle aussi ; à 100 Hz, tout le grave, et seuls le corps et le haut du "
+  "spectre sont lissés. Ce qui est au-dessus de la fréquence choisie est lissé normalement, sans décalage de phase. "
+  "Ce qui passe intact revient alors au limiteur. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
   "ses résonances), il faut un outil dédié, placé en amont.")
 
 # ------------------------------------------------------------------ 5
@@ -136,8 +138,9 @@ table([
     ["Smooth", "Off à −18 dB (défaut −3 dB)", "Seuil fixe, en dB sous 0 dBFS. Plus on tourne vers la droite, plus le seuil descend et plus les "
                                              "crêtes sont lissées. Tout à gauche : Off. Double-clic : valeur par défaut."],
     ["Output", "−12 à +12 dB", "Gain de sortie, comme le trim du G21 : pour comparer à niveau égal ou ajuster ce qui entre dans le limiteur."],
-    ["Coupe-bas", "Off, 25 Hz, 35 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : le sub sous cette fréquence "
-                                      "ne déclenche pas l'écrêtage et passe intact."],
+    ["Coupe-bas", "Off, 25, 35, 60, 100 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : ce qui est sous cette fréquence "
+                                      "ne déclenche pas l'écrêtage et passe intact. 25 ou 35 Hz : la sub. 60 Hz : aussi la fondamentale du kick "
+                                      "et de la 808. 100 Hz : tout le grave."],
     ["Caractère", "Net, Ferme, Doux (défaut), Rond", "Forme de la courbe, du coude le plus franc au plus large. Net : le plus transparent "
                                                    "sur des crêtes rares, peut durcir si le seuil est bas. Ferme : précis avec un peu de rondeur. "
                                                    "Doux : le plus polyvalent. Rond : plus chaud et dense, touche aussi des crêtes plus basses."],
@@ -193,7 +196,7 @@ table([
     ["Latence", "32 échantillons (0,7 ms à 48 kHz), dus au seul suréchantillonnage. Elle est annoncée au DAW, qui la compense."],
     ["Suréchantillonnage", "×4 en deux étages demi-bande à phase linéaire, toujours actif, appliqué à la seule correction"],
     ["Rotation de phase", "Quatre passe-tout du deuxième ordre (150, 150, 700 et 700 Hz)"],
-    ["Coupe-bas de détection", "25 ou 35 Hz, Butterworth du troisième ordre (18 dB par octave)"],
+    ["Coupe-bas de détection", "25, 35, 60 ou 100 Hz, séparation complémentaire : passe-bas Butterworth du troisième ordre (18 dB par octave), la détection reçoit le signal moins ce passe-bas, donc sans décalage de phase au-dessus de la coupure"],
     ["Sous le seuil", "Tant que rien n'atteint le début du coude, la correction vaut exactement zéro : seule la rotation de phase s'applique."],
     ["Validation", "Testé à chaque compilation : tests du moteur, pluginval au niveau 10 (Windows et macOS) et validation Audio Unit d'Apple"],
 ], [44 * mm, 126 * mm])
@@ -205,7 +208,8 @@ P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes :
 P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le caractère Net est trop franc pour la source : "
   "remontez le seuil d'un ou deux décibels, ou passez en Doux ou en Rond. Écoutez le Delta pour repérer ce qui gêne.")
 P("<b>Les aigus sont trop contenus.</b> Passez la pente de Rouge à Rose, voire Blanc.")
-P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 35 Hz : le sub ne sera plus écrêté du tout.")
+P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 35 Hz : le sub ne sera plus écrêté du tout. "
+  "Si c'est le kick ou la 808 qui perdent leur impact, montez à 60 Hz, ou à 100 Hz pour laisser tout le grave au limiteur.")
 P("<b>Pourquoi la rotation de phase n'a-t-elle pas d'interrupteur ?</b> Elle fait partie du traitement, comme un circuit "
   "fixe : elle abaisse les crêtes des sources asymétriques sans aucune distorsion, ce qui laisse moins à écrêter. Sur des "
   "formes d'onde déjà symétriques, elle peut monter légèrement les crêtes.")

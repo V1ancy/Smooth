@@ -44,7 +44,7 @@ private:
     Knob smoothKnob, outKnob;
 
     juce::ComboBox presetBox;
-    juce::TextButton abBtn[2], copyBtn, bypassBtn { "Bypass" }, hpfBtn[3], charBtn[4], slopeBtn[3];
+    juce::TextButton abBtn[2], copyBtn, bypassBtn { "Bypass" }, hpfBtn[5], charBtn[4], slopeBtn[3];
     juce::ToggleButton tipsBtn, gainMatchBtn, deltaBtn;
     std::unique_ptr<ButtonAtt> tipsAtt, gainMatchAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;

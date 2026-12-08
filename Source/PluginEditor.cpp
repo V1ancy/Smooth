@@ -65,12 +65,12 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     copyBtn.onClick = [this] { proc.copyToOtherSlot(); };
     addAndMakeVisible (copyBtn);
 
-    const char* hpfName[3] = { "Off", "25", "35" };
-    for (int i = 0; i < 3; ++i)
+    const char* hpfName[5] = { "Off", "25", "35", "60", "100" };
+    for (int i = 0; i < 5; ++i)
     {
         hpfBtn[i].setButtonText (hpfName[i]);
-        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection, 25 ou 35 Hz à 18 dB/oct comme sur le G21 : le sub sous cette fréquence ne déclenche pas l'écrêtage et passe intact ; le limiteur s'en occupe."));
-        hpfBtn[i].setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 2 ? juce::Button::ConnectedOnRight : 0));
+        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection (18 dB/oct) : ce qui est sous cette fréquence passe intact, le reste est lissé. 25 ou 35 Hz épargnent la sub comme sur le G21, 60 Hz laisse aussi la fondamentale du kick et de la 808, 100 Hz tout le grave."));
+        hpfBtn[i].setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 4 ? juce::Button::ConnectedOnRight : 0));
         hpfBtn[i].onClick = [this, i] { setParam ("hpf", (float) i); };
         addAndMakeVisible (hpfBtn[i]);
     }
@@ -165,7 +165,7 @@ void SmoothView::resized()
     auto place = [&] (juce::Component& c, int w, int gap) { x -= w; c.setBounds (x, hy, w, hh); x -= gap; };
     place (tipsBtn, 54, 12);
     place (bypassBtn, 78, 14);
-    for (int i = 2; i >= 0; --i) place (hpfBtn[i], 38, i > 0 ? 0 : 6);
+    for (int i = 4; i >= 0; --i) place (hpfBtn[i], i == 4 ? 42 : 36, i > 0 ? 0 : 6);
     hpfLabel = { x - 62, hy, 62, hh }; x -= 62 + 16;
     place (copyBtn, 58, 8);
     place (abBtn[1], 32, 6);
@@ -196,13 +196,10 @@ void SmoothView::resized()
 void SmoothView::timerCallback()
 {
     const int chr = juce::jlimit (0, 3, (int) param ("character")), slp = juce::jlimit (0, 2, (int) param ("slope")),
-              hpf = juce::jlimit (0, 2, (int) param ("hpf"));
+              hpf = juce::jlimit (0, 4, (int) param ("hpf"));
     for (int i = 0; i < 4; ++i) charBtn[i].setToggleState (i == chr, juce::dontSendNotification);
-    for (int i = 0; i < 3; ++i)
-    {
-        slopeBtn[i].setToggleState (i == slp, juce::dontSendNotification);
-        hpfBtn[i].setToggleState (i == hpf, juce::dontSendNotification);
-    }
+    for (int i = 0; i < 3; ++i) slopeBtn[i].setToggleState (i == slp, juce::dontSendNotification);
+    for (int i = 0; i < 5; ++i) hpfBtn[i].setToggleState (i == hpf, juce::dontSendNotification);
     abBtn[0].setToggleState (proc.currentAB == 0, juce::dontSendNotification);
     abBtn[1].setToggleState (proc.currentAB == 1, juce::dontSendNotification);
 

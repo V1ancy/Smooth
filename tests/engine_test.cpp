@@ -142,20 +142,51 @@ int main()
         check (std::abs (rr) < 0.05, "phase rotation keeps rms (dB)", rr);
     }
 
-    // 7. G21-style low end: with the detection low cut at 60 Hz, a 35 Hz sub above the threshold is not clipped
+    // 7. detection low cut (complementary split): only what is under the cut passes untouched
     {
         const size_t n = (size_t) sr * 2;
+        auto sine = [&] (double f, double amp)
+        {
+            Sig s { std::vector<float> (n), std::vector<float> (n) };
+            for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (amp * std::sin (2 * sm::pi * f * (double) i / sr));
+            return s;
+        };
+        auto peakOut = [&] (const Sig& s, int cut)
+        {
+            sm::Engine e; e.prepare (sr);
+            sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.detectHpf = cut; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+            auto out = run (e, s);
+            return sm::gainToDb (peak (out.l, n / 2, n));
+        };
+        const double in0 = sm::gainToDb (0.95);
+        // a 12 Hz sub under the 35 Hz cut is left (almost) alone, with the cut off it is smoothed
+        const auto sub = sine (12, 0.95);
+        check (in0 - peakOut (sub, 2) < 1.0, "35 Hz cut: 12 Hz sub left alone (dB reduction)", in0 - peakOut (sub, 2));
+        check (in0 - peakOut (sub, 0) > 2.0, "cut off: the sub is smoothed like the rest (dB reduction)", in0 - peakOut (sub, 0));
+        // the kick fundamental (55 Hz) is smoothed at 25 Hz (regression: the old high-pass split let it through)
+        const auto kick = sine (55, 0.95);
+        check (in0 - peakOut (kick, 1) > 3.0, "25 Hz cut: 55 Hz kick smoothed (dB reduction)", in0 - peakOut (kick, 1));
+        // ... and left alone at 100 Hz, while a 400 Hz tone is still smoothed
+        check (in0 - peakOut (kick, 4) < 1.0, "100 Hz cut: 55 Hz kick left alone (dB reduction)", in0 - peakOut (kick, 4));
+        check (in0 - peakOut (sine (400, 0.95), 4) > 3.0, "100 Hz cut: 400 Hz still smoothed (dB reduction)", in0 - peakOut (sine (400, 0.95), 4));
+    }
+
+    // 7b. switching the Pente while clipping does not click
+    {
+        const size_t n = (size_t) sr;
         Sig s { std::vector<float> (n), std::vector<float> (n) };
-        for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.95 * std::sin (2 * sm::pi * 20 * (double) i / sr));
+        for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.9 * std::sin (2 * sm::pi * 1000 * (double) i / sr));
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.detectHpf = 2; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
-        auto out = run (e, s);
-        const size_t L = (size_t) e.latency();
-        double err = 0; for (size_t i = n / 2; i < n; ++i) err = std::max (err, (double) std::abs (out.l[i] - s.l[i - L]));
-        check (err < 0.02, "35 Hz detection low cut: 20 Hz sub passes (max dev.)", err);
-        p.detectHpf = 0; sm::Engine e2; e2.prepare (sr); e2.setParams (p);
-        auto out2 = run (e2, s);
-        check (sm::gainToDb (peak (out2.l, n / 2, n)) < sm::gainToDb (0.95) - 2.0, "low cut off: the sub is smoothed like the rest (dB)", sm::gainToDb (peak (out2.l, n / 2, n)) - sm::gainToDb (0.95));
+        sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.gainMatch = false; e.setParams (p);
+        e.process (s.l.data(), s.r.data(), (int) n / 2);
+        p.slope = 2; e.setParams (p);
+        e.process (s.l.data() + n / 2, s.r.data() + n / 2, (int) n / 2);
+        auto d2 = [&] (size_t i) { return std::abs ((double) s.l[i + 1] - 2 * s.l[i] + s.l[i - 1]); };
+        double jump = 0, steady = 0;
+        for (size_t i = n / 2 - 100; i < n / 2 + 4000; ++i) jump = std::max (jump, d2 (i));
+        for (size_t i = n / 4; i < n / 4 + 4000; ++i) steady = std::max (steady, d2 (i));
+        for (size_t i = n - 4000; i < n - 1; ++i) steady = std::max (steady, d2 (i));
+        check (jump < 1.5 * steady, "Pente switch while clipping: no click (2nd difference ratio)", jump / steady);
     }
 
     // 8. characters: the softer the curve, the earlier it starts bending (more change at the same threshold)
