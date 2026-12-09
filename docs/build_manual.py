@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.6"
+VERSION = "1.7"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -116,8 +116,14 @@ P("Une voix, un cuivre ou un kick produisent souvent des formes d'onde asymétri
 P("Écrêtage doux à seuil incliné", h2)
 P("Ce qui dépasse encore le seuil est arrondi par une courbe douce, calculée à quatre fois la fréquence d'échantillonnage "
   "pour éviter tout repliement et contenir les crêtes entre les échantillons. Comme sur le G21, deux choix séparés "
-  "règlent cet écrêtage. Le <b>Caractère</b> joue le rôle du sélecteur de diodes : de Net à Rond, le coude de la courbe "
-  "s'élargit (0,5 ; 1,5 ; 3,5 puis 7 dB sous le seuil), et l'écrêtage devient plus progressif. La <b>Pente</b> joue le "
+  "règlent cet écrêtage. Le <b>Caractère</b> joue le rôle du sélecteur de diodes. Net et Ferme sont des courbes à coude "
+  "(0,5 et 1,5 dB sous le seuil) : rien ne bouge en dessous, et au-delà les crêtes sont contenues efficacement. Doux et Rond "
+  "sont des modèles de vraies diodes, comme celles du G21 : un circuit passif où des paires de diodes de types différents, "
+  "chacune avec sa résistance, entrent en conduction l'une après l'autre (germanium, puis Schottky, puis silicium pour Doux ; "
+  "germanium seul pour Rond). Leur courbe s'infléchit plus tôt et plus progressivement : elles apportent une légère chaleur, "
+  "surtout de l'harmonique 3, en approchant du seuil, et arrondissent les crêtes avec moins d'harmoniques élevées. En contrepartie, "
+  "à réglage égal elles contiennent un peu moins les pics. Elles sont calibrées pour enlever autant que les anciennes courbes "
+  "au même réglage, et restent strictement neutres sur les passages calmes. La <b>Pente</b> joue le "
   "rôle du Clip Range : en Blanc, le seuil est le même partout ; en Rose, il baisse de 3 dB par octave entre 500 Hz et "
   "4 kHz ; en Rouge, de 5 dB par octave. Comme la musique contient naturellement moins d'énergie dans les aigus, chaque "
   "zone du spectre est ainsi contenue selon son propre niveau.")
@@ -141,9 +147,10 @@ table([
     ["Coupe-bas", "Off, 25, 35, 60, 100 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : ce qui est sous cette fréquence "
                                       "ne déclenche pas l'écrêtage et passe intact. 25 ou 35 Hz : la sub. 60 Hz : aussi la fondamentale du kick "
                                       "et de la 808. 100 Hz : tout le grave."],
-    ["Caractère", "Net, Ferme, Doux (défaut), Rond", "Forme de la courbe, du coude le plus franc au plus large. Net : le plus transparent "
+    ["Caractère", "Net, Ferme, Doux (défaut), Rond", "Net et Ferme : courbes à coude, pour contenir les crêtes. Net : le plus transparent "
                                                    "sur des crêtes rares, peut durcir si le seuil est bas. Ferme : précis avec un peu de rondeur. "
-                                                   "Doux : le plus polyvalent. Rond : plus chaud et dense, touche aussi des crêtes plus basses."],
+                                                   "Doux et Rond : modèles de diodes (échelle germanium, Schottky, silicium ; germanium seul), "
+                                                   "plus chauds et plus doux, contiennent un peu moins les pics."],
     ["Pente", "Blanc, Rose (défaut), Rouge", "Inclinaison du seuil vers les aigus : 0, −3 ou −5 dB par octave entre 500 Hz et 4 kHz."],
     ["Gain match", "Marche / arrêt", "Compense lentement la perte de niveau due au lissage, pour comparer avec Bypass à niveau égal. "
                                     "N'agit pas sur Output."],
@@ -211,7 +218,7 @@ P("10. Questions fréquentes", h1)
 P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes : si aucune LED ne s'allume, descendez "
   "le seuil jusqu'à ce qu'elles s'allument sur les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
 P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le caractère Net est trop franc pour la source : "
-  "remontez le seuil d'un ou deux décibels, ou passez en Doux ou en Rond. Écoutez le Delta pour repérer ce qui gêne.")
+  "remontez le seuil d'un ou deux décibels, ou passez en Doux ou en Rond, dont les diodes arrondissent sans durcir. Écoutez le Delta pour repérer ce qui gêne.")
 P("<b>Les aigus sont trop contenus.</b> Passez la pente de Rouge à Rose, voire Blanc.")
 P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 35 Hz : le sub ne sera plus écrêté du tout. "
   "Si c'est le kick ou la 808 qui perdent leur impact, montez à 60 Hz, ou à 100 Hz pour laisser tout le grave au limiteur.")

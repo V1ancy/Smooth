@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -303,6 +304,110 @@ struct Delay
 
 inline double onePoleCoef (double ms, double sr) { return ms <= 0 ? 0.0 : std::exp (-1000.0 / (ms * sr)); }
 
+// ---------------------------------------------------------------- diode ladder (Doux, Rond)
+// Static model of a passive diode clipper like the G21's: a series resistor (1 kOhm) feeding antiparallel
+// pairs of diodes, each pair with its own series resistor, so the diode types come in one after the other.
+// Each branch is solved exactly with the Lambert W function (diode + series resistor), the input voltage is
+// then explicit in the output voltage, and the curve is tabulated once and inverted. SPICE parameters from
+// datasheets: germanium 1N34A-type (Is 200 nA, n 1.3), Schottky (Is 50 nA, n 1.05), silicon 1N4148
+// (Is 2.52 nA, n 1.752). The linear part (the diodes' small-signal conductance) is normalised out, the curve
+// is scaled so that x = 1 is its -1 dB point, and it fades in over one octave below the point where it departs
+// from linear by 1e-4, so the quiet passages stay exactly untouched.
+//   Doux: germanium (150 Ohm) > Schottky (60 Ohm) > silicon (10 Ohm), the G21-like ladder
+//   Rond: germanium (400 Ohm) + two germanium in series (150 Ohm), the softest
+// The scale (0.886 / 0.754 of the threshold) was calibrated on a loud master so that, at the same setting,
+// the diodes remove as much as the former Doux / Rond knee curves did.
+class DiodeLadder
+{
+public:
+    static constexpr int tabN = 16384;
+    static constexpr double tabXmax = 40.0;
+    struct Branch { double Is, n, r; };
+
+    explicit DiodeLadder (std::initializer_list<Branch> branches, double scaleToThreshold)
+        : scale (scaleToThreshold)
+    {
+        const double Vt = 0.02585, R = 1000.0, vmax = 3.0;
+        const int N = 200000;
+        std::vector<Branch> br (branches);
+        double g = 0;
+        for (auto& b : br) g += b.Is / (b.n * Vt);
+        const double g0 = 1.0 / (1.0 + R * g);                       // small-signal gain, normalised out
+        std::vector<double> vin ((size_t) N), y ((size_t) N);
+        for (int i = 0; i < N; ++i)
+        {
+            const double v = vmax * i / (N - 1);
+            double I = 0;
+            for (auto& b : br) I += branchCurrent (v, b.Is, b.n * Vt, b.r);
+            vin[(size_t) i] = v + R * I;
+            y[(size_t) i] = v / g0;
+        }
+        // -1 dB point
+        double v1 = vin[1];
+        for (int i = 1; i < N; ++i) if (y[(size_t) i] < vin[(size_t) i] * 0.8912509381337456) { v1 = vin[(size_t) i]; break; }
+        // resample on a uniform grid of x = vin / v1 (vin is monotonic)
+        int j = 0;
+        for (int k = 0; k < tabN; ++k)
+        {
+            const double x = tabXmax * k / (tabN - 1), target = x * v1;
+            while (j < N - 2 && vin[(size_t) j + 1] < target) ++j;
+            const double f = (target - vin[(size_t) j]) / std::max (1e-30, vin[(size_t) j + 1] - vin[(size_t) j]);
+            tab[k] = (y[(size_t) j] + std::clamp (f, 0.0, 1.0) * (y[(size_t) j + 1] - y[(size_t) j])) / v1;
+        }
+        const double dx = tabXmax / (tabN - 1);
+        int i = 1; while (i < tabN - 1 && std::abs (tab[i] - i * dx) / (i * dx) < 1e-4) ++i;
+        onset = i * dx;
+    }
+
+    // u: signal, T: Smooth threshold
+    double clip (double u, double T) const
+    {
+        const double S = T * scale, m = std::abs (u) / S;
+        if (m <= 0.5 * onset) return u;
+        double y = lookup (m);
+        if (m < onset) { const double w = (m - 0.5 * onset) / (0.5 * onset), s = w * w * (3 - 2 * w); y = m + s * (y - m); }
+        return u < 0 ? -y * S : y * S;
+    }
+    double gate (double T) const { return T * scale * 0.5 * onset; }   // below this the curve is the identity
+
+private:
+    double tab[tabN] {};
+    double onset = 1, scale = 1;
+
+    double lookup (double x) const
+    {
+        const double dx = tabXmax / (tabN - 1), p = x / dx;
+        const int i = (int) p;
+        if (i >= tabN - 1) return tab[tabN - 1] + (x - tabXmax) * (tab[tabN - 1] - tab[tabN - 2]) / dx;
+        return tab[i] + (p - i) * (tab[i + 1] - tab[i]);
+    }
+    // W(e^y) for real y, Newton on w + ln w = y
+    static double lambertWexp (double y)
+    {
+        double w = y > 1 ? y - std::log (y) : std::exp (y);
+        for (int it = 0; it < 50; ++it)
+        {
+            const double f = w + std::log (w) - y, dw = f / (1 + 1 / w);
+            w = std::max (w - dw, 1e-300);
+            if (std::abs (dw) < 1e-14 * w) break;
+        }
+        return w;
+    }
+    // one diode (one direction) with series resistor r: v = a ln (I / Is + 1) + r I
+    static double branchCurrent (double v, double Is, double a, double r)
+    {
+        const double y = std::log (Is * r / a) + (v + Is * r) / a;
+        return (a / r) * lambertWexp (y) - Is;
+    }
+};
+
+inline const DiodeLadder& diodeCurve (int character)
+{
+    static const DiodeLadder doux ({ { 2.0e-7, 1.30, 150.0 }, { 5.0e-8, 1.05, 60.0 }, { 2.52e-9, 1.752, 10.0 } }, 0.886);
+    static const DiodeLadder rond ({ { 2.0e-7, 1.30, 400.0 }, { 2.0e-7, 2.60, 150.0 } }, 0.754);
+    return character == 3 ? rond : doux;
+}
+
 // detection low cut positions: 25/35 Hz keep the sub out (G21), 60 Hz leaves the kick and 808 fundamentals
 // alone, 100 Hz leaves the whole low end alone (only the body and the top are smoothed)
 constexpr int numDetectCut = 5;
@@ -315,7 +420,7 @@ public:
     struct Params
     {
         double smooth = 3.0;         // dB below 0 dBFS where peaks start being smoothed (0 = off)
-        int character = 2;           // clip curve, like the G21's diode selector: 0 Net, 1 Ferme, 2 Doux, 3 Rond
+        int character = 2;           // clip curve, like the G21's diode selector: 0 Net, 1 Ferme (knee curves), 2 Doux, 3 Rond (diode ladders)
         int slope = 1;               // threshold tilt, like the G21's Clip Range: 0 White (flat), 1 Pink (-3 dB/oct), 2 Red (-5 dB/oct)
         bool phaseRotation = true;   // always on in the plugin (kept switchable for the tests)
         int detectHpf = 1;           // detection low cut: 0 off, 1 25 Hz, 2 35 Hz, 3 60 Hz, 4 100 Hz (see detectCutHz)
@@ -352,6 +457,7 @@ public:
         statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
         for (int c = 0; c < 2; ++c) { zoneIn[c].prepare (sr); zoneRes[c].prepare (sr); }
+        diodeCurve (2); diodeCurve (3);   // build the diode tables here, never on the audio thread
         zoneN = 0;
         for (int z = 0; z < numZones; ++z) { zonePkIn[z] = zonePkOut[z] = 0; zoneAvg[z] = zoneMax[z] = 0; zoneNowDb[z] = zoneAvgDb[z] = zoneMaxDb[z] = 0; }
         designed = false;
@@ -381,9 +487,10 @@ public:
         float* io[2] = { left, right };
         const bool clipOn = cur.smooth > 0.01;
         const double thrTarget = clipOn ? dbToGain (-cur.smooth) : 1e6;   // fixed threshold, like the G21
-        static const double kneeTable[4] = { 0.5, 1.5, 3.5, 7.0 };   // dB below the threshold where the curve starts bending
+        static const double kneeTable[4] = { 0.5, 1.5, 3.5, 7.0 };   // Net / Ferme: dB below the threshold where the curve starts bending
         const double kneeDb = kneeTable[std::clamp (cur.character, 0, 3)];
         const double kneeLin = dbToGain (-kneeDb);
+        const DiodeLadder* diode = cur.character >= 2 ? &diodeCurve (cur.character) : nullptr;
         const double outTarget = dbToGain (cur.outDb);
         const double cOut = onePoleCoef (20.0, sr), cMix = onePoleCoef (8.0, sr), cThr = onePoleCoef (30.0, sr);
         const double cGm = onePoleCoef (2500.0, sr);
@@ -436,11 +543,12 @@ public:
                 const double wv = st.W.process (v);
                 const double d = cur.detectHpf != 0 ? wv - st.hpfB.process (st.hpfA.process (wv)) : wv;
                 double r;
-                if (st.osClip.feed (d, clipOn ? thr * kneeLin : 1e30))
+                if (st.osClip.feed (d, clipOn ? (diode ? diode->gate (thr) : thr * kneeLin) : 1e30))
                 {
                     double up4[4], r4[4];
                     st.osClip.upFromHistory (up4);
-                    for (int p = 0; p < 4; ++p) r4[p] = softClip (up4[p], thr, kneeLin) - up4[p];
+                    if (diode) for (int p = 0; p < 4; ++p) r4[p] = diode->clip (up4[p], thr) - up4[p];
+                    else       for (int p = 0; p < 4; ++p) r4[p] = softClip (up4[p], thr, kneeLin) - up4[p];
                     r = st.osClip.down (r4);
                 }
                 else r = st.osClip.downZeros();

@@ -18,10 +18,10 @@ const char* charText[4] = {
     "Le plus transparent sur des crêtes courtes et rares ; peut durcir les aigus si le seuil est bas.",
     "Ferme. Coude rapide mais arrondi, dans l'esprit d'une diode Schottky : précis et propre, avec juste assez de rondeur pour ne pas claquer. "
     "Bien pour les mix percussifs.",
-    "Doux. Coude progressif, dans l'esprit du germanium : la courbe commence à arrondir quelques dB avant le seuil. "
-    "Crêtes adoucies sans durcir : le plus polyvalent en mastering.",
-    "Rond. Coude très large : arrondit tôt et densifie, rendu plus chaud et analogique. "
-    "Pour lisser une source agressive ; à doser, car il touche aussi des crêtes plus basses."
+    "Doux. Modèle d'échelle de diodes comme sur le G21 : germanium, puis Schottky, puis silicium entrent en jeu l'un après l'autre. "
+    "Chaleur discrète avant le seuil, crêtes arrondies sans dureté ; contient un peu moins les pics que Net et Ferme.",
+    "Rond. Modèle de diodes germanium seules : le plus progressif, apporte de la chaleur dès l'approche du seuil et arrondit "
+    "les crêtes en douceur. Le plus analogique ; le moins efficace pour contenir les pics."
 };
 const char* slopeName[3] = { "Blanc", "Rose", "Rouge" };
 const char* slopeText[3] = {

@@ -2,7 +2,7 @@
 
 Lisseur de crêtes à placer avant le limiteur final, d'après le concept du Gyraf G21 : rotation de phase automatique,
 puis écrêtage doux suréchantillonné ×4 au-dessus d'un seuil fixe (le bouton Smooth, en dB sous 0 dBFS). Comme sur le
-G21, deux choix séparés : le caractère de la courbe (Net, Ferme, Doux, Rond) et la pente du seuil (Blanc, Rose −3 dB/oct,
+G21, deux choix séparés : le caractère de la courbe (Net et Ferme à coude ; Doux et Rond modélisés sur de vraies diodes, germanium, Schottky et silicium) et la pente du seuil (Blanc, Rose −3 dB/oct,
 Rouge −5 dB/oct). Aucune constante de temps. Le coupe-bas de détection (25 ou 35 Hz pour la sub, 60 Hz pour épargner aussi le kick et la 808, 100 Hz pour tout le grave ; 18 dB/oct) laisse passer intact ce qui est dessous.
 
 Latence : 32 échantillons (suréchantillonnage), compensée par le DAW. Manuel : docs/Smooth_Manuel.pdf.
