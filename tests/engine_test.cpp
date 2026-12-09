@@ -189,6 +189,33 @@ int main()
         check (jump < 1.5 * steady, "Pente switch while clipping: no click (2nd difference ratio)", jump / steady);
     }
 
+    // 7c. zone meters: a shaved 80 Hz tone shows in the low zone only, a shaved 6 kHz tone in the high zone
+    //     only, nothing under the threshold, and the max is held until reset
+    {
+        auto zones = [&] (double f, double amp, sm::Engine& e)
+        {
+            const size_t n = (size_t) sr;
+            Sig s { std::vector<float> (n), std::vector<float> (n) };
+            for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (amp * std::sin (2 * sm::pi * f * (double) i / sr));
+            run (e, s);
+        };
+        sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.detectHpf = 0; p.gainMatch = false; p.phaseRotation = false;
+        sm::Engine lo; lo.prepare (sr); lo.setParams (p); zones (80, 0.95, lo);
+        sm::Engine hi; hi.prepare (sr); hi.setParams (p); zones (6000, 0.95, hi);
+        sm::Engine q; q.prepare (sr); q.setParams (p); zones (1000, 0.3, q);
+        std::printf ("zones (now dB) 80 Hz: %.2f / %.2f / %.2f | 6 kHz: %.2f / %.2f / %.2f | quiet 1 kHz max: %.2f\n",
+                     lo.zoneNowDb[0].load(), lo.zoneNowDb[1].load(), lo.zoneNowDb[2].load(),
+                     hi.zoneNowDb[0].load(), hi.zoneNowDb[1].load(), hi.zoneNowDb[2].load(), q.zoneMaxDb[1].load());
+        check (lo.zoneNowDb[0] > 2.0 && lo.zoneNowDb[1] < 0.1 && lo.zoneNowDb[2] < 0.1, "zone meters: 80 Hz shaved shows in the low zone", lo.zoneNowDb[0].load());
+        check (hi.zoneNowDb[2] > 2.0 && hi.zoneNowDb[0] < 0.1 && hi.zoneNowDb[1] < 0.1, "zone meters: 6 kHz shaved shows in the high zone", hi.zoneNowDb[2].load());
+        check (q.zoneMaxDb[0] + q.zoneMaxDb[1] + q.zoneMaxDb[2] < 0.01f, "zone meters: nothing under the threshold");
+        const float held = lo.zoneMaxDb[0];
+        p.smooth = 0.0; lo.setParams (p); zones (80, 0.95, lo);
+        check (std::abs (lo.zoneMaxDb[0] - held) < 1e-6f && lo.zoneAvgDb[0] < held, "zone meters: max held after it stops", lo.zoneMaxDb[0].load());
+        lo.zoneResetMax = true; zones (80, 0.95, lo);
+        check (lo.zoneMaxDb[0] < 0.01f, "zone meters: max reset", lo.zoneMaxDb[0].load());
+    }
+
     // 8. characters: the softer the curve, the earlier it starts bending (more change at the same threshold)
     {
         double prev = -1; bool mono = true;

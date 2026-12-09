@@ -323,14 +323,14 @@ public:
         bool gainMatch = true, delta = false, bypass = false;
     };
 
-    static constexpr int scopeCols = 560;
-
     // ---- analysis for the editor (written on the audio thread, read on the GUI thread)
-    struct Scope
-    {
-        float inHi[scopeCols] {}, inLo[scopeCols] {}, outHi[scopeCols] {}, outLo[scopeCols] {}, red[scopeCols] {};
-        std::atomic<int> writeCol { 0 };
-    } scope;
+    // Per zone (low < 200 Hz, mid 200 Hz - 3 kHz, high > 3 kHz): how much Smooth shaves off the peaks of
+    // that zone, measured on 50 ms windows (dry vs processed, split for the display only, the audio is
+    // not split). now = last window (LED), avg = average while it works (~2 s), max = held until reset.
+    static constexpr int numZones = 3;
+    static constexpr double zoneSplitLo = 200.0, zoneSplitHi = 3000.0;
+    std::atomic<float> zoneNowDb[numZones] {}, zoneAvgDb[numZones] {}, zoneMaxDb[numZones] {};
+    std::atomic<bool> zoneResetMax { false };
     std::atomic<float> peakRedDb { 0 }, rotationDb { 0 }, clipDb { 0 }, crestOutDb { 0 }, crestInDb { 0 },
                        meterInDb { -100 }, meterOutDb { -100 }, gainMatchDb { 0 }, thresholdDb { 0 };
 
@@ -350,10 +350,10 @@ public:
         }
         gmIn = gmOut = 1e-6; gm = 1.0;
         statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
-        colN = 0; colInHi = colInLo = colOutHi = colOutLo = colPkIn = colPkOut = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
-        scope.writeCol = 0;
-        for (int i = 0; i < scopeCols; ++i) scope.inHi[i] = scope.inLo[i] = scope.outHi[i] = scope.outLo[i] = scope.red[i] = 0;
+        for (int c = 0; c < 2; ++c) { zoneIn[c].prepare (sr); zoneRes[c].prepare (sr); }
+        zoneN = 0;
+        for (int z = 0; z < numZones; ++z) { zonePkIn[z] = zonePkOut[z] = 0; zoneAvg[z] = zoneMax[z] = 0; zoneNowDb[z] = zoneAvgDb[z] = zoneMaxDb[z] = 0; }
         designed = false;
         fresh = true;
         designFilters();
@@ -388,7 +388,7 @@ public:
         const double cOut = onePoleCoef (20.0, sr), cMix = onePoleCoef (8.0, sr), cThr = onePoleCoef (30.0, sr);
         const double cGm = onePoleCoef (2500.0, sr);
         const double cSlope = onePoleCoef (40.0 / 16.0, sr);   // applied every 16 samples
-        const int colLen = std::max (1, (int) (sr * 4.0 / scopeCols));
+        const int zoneLen = std::max (1, (int) (sr * 0.05));
 
         for (int i = 0; i < n; ++i)
         {
@@ -448,6 +448,19 @@ public:
                 const double rw = st.Winv.process (r);
                 yCore[c] = xpD + rw;
                 deltaSig[c] = st.deltaRefDelay.process (v) - yCore[c];
+
+                // zones, display only: split what comes in and what is removed, processed zone = in + removed
+                if (clipOn)
+                {
+                    double zi[3], zr[3];
+                    zoneIn[c].split (xpD, zi);
+                    zoneRes[c].split (rw, zr);
+                    for (int z = 0; z < numZones; ++z)
+                    {
+                        zonePkIn[z] = std::max (zonePkIn[z], std::abs (zi[z]));
+                        zonePkOut[z] = std::max (zonePkOut[z], std::abs (zi[z] + zr[z]));
+                    }
+                }
             }
 
             // gain match (processing loss only; Output stays a real gain)
@@ -484,12 +497,7 @@ public:
                 statDrySq += inP; statOutSq += outP;
                 if (++statN >= (int) (sr * 0.35)) publishStats();
 
-                const double dm = 0.5 * (dryOut[0] + dryOut[1]), om = 0.5 * (y[0] + y[1]);
-                if (colN == 0) { colInHi = colInLo = dm; colOutHi = colOutLo = om; colPkIn = dA; colPkOut = oA; }
-                colInHi = std::max (colInHi, dm); colInLo = std::min (colInLo, dm);
-                colOutHi = std::max (colOutHi, om); colOutLo = std::min (colOutLo, om);
-                colPkIn = std::max (colPkIn, dA); colPkOut = std::max (colPkOut, oA);
-                if (++colN >= colLen) publishColumn();
+                if (++zoneN >= zoneLen) publishZones();
 
                 meterIn = std::max (dA, meterIn * meterFall);
                 meterOut = std::max (oA, meterOut * meterFall);
@@ -503,6 +511,28 @@ public:
         gainMatchDb = (float) gainToDb (gm);
         thresholdDb = (float) gainToDb (std::min (thr, 1e3));
     }
+
+    // display-only 3-way split, each zone its own Linkwitz-Riley 4th-order filter (24 dB/oct):
+    // low = LP 200 Hz, mid = HP 200 Hz + LP 3 kHz, high = HP 3 kHz
+    struct ZoneSplit
+    {
+        Biquad f[8];
+        void prepare (double fs)
+        {
+            const double q = std::sqrt (0.5);
+            f[0] = f[1] = Biquad::lowpass (zoneSplitLo, q, fs);
+            f[2] = f[3] = Biquad::highpass (zoneSplitLo, q, fs);
+            f[4] = f[5] = Biquad::lowpass (zoneSplitHi, q, fs);
+            f[6] = f[7] = Biquad::highpass (zoneSplitHi, q, fs);
+            for (auto& b : f) b.reset();
+        }
+        void split (double x, double out[3])
+        {
+            out[0] = f[1].process (f[0].process (x));
+            out[1] = f[5].process (f[4].process (f[3].process (f[2].process (x))));
+            out[2] = f[7].process (f[6].process (x));
+        }
+    };
 
     // one-pole glide that lands exactly on the target (keeps settings bit-exact)
     static inline double glide (double v, double target, double coef)
@@ -577,14 +607,22 @@ private:
         statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
     }
 
-    void publishColumn()
+    void publishZones()
     {
-        const int w = scope.writeCol.load();
-        scope.inHi[w] = (float) colInHi; scope.inLo[w] = (float) colInLo;
-        scope.outHi[w] = (float) colOutHi; scope.outLo[w] = (float) colOutLo;
-        scope.red[w] = (float) std::max (0.0, gainToDb (colPkIn) - gainToDb (std::max (colPkOut, 1e-9)));
-        scope.writeCol = (w + 1) % scopeCols;
-        colN = 0;
+        if (zoneResetMax.exchange (false)) for (auto& m : zoneMax) m = 0;
+        const double loudest = std::max ({ zonePkIn[0], zonePkIn[1], zonePkIn[2] });
+        for (int z = 0; z < numZones; ++z)
+        {
+            // a zone only counts when it carries real signal: above -60 dBFS and no more than 20 dB under the
+            // loudest zone (filter leakage from a neighbour never lights it)
+            const double red = (zonePkIn[z] > 1e-3 && zonePkIn[z] > 0.1 * loudest) ? std::max (0.0, gainToDb (zonePkIn[z]) - gainToDb (std::max (zonePkOut[z], 1e-9))) : 0.0;
+            if (red > 0.05) zoneAvg[z] += 0.025 * (red - zoneAvg[z]);   // ~2 s while it works
+            else zoneAvg[z] *= 0.995;                                    // fades out (~7 s) when it stops
+            zoneMax[z] = std::max (zoneMax[z], red);
+            zoneNowDb[z] = (float) red; zoneAvgDb[z] = (float) zoneAvg[z]; zoneMaxDb[z] = (float) zoneMax[z];
+            zonePkIn[z] = zonePkOut[z] = 0;
+        }
+        zoneN = 0;
     }
 
     Params cur;
@@ -595,7 +633,9 @@ private:
     double dryOut[2] {};
 
     int statN = 0; double statDry = 0, statRot = 0, statOut = 0, statOutSq = 0, statDrySq = 0;
-    int colN = 0; double colInHi = 0, colInLo = 0, colOutHi = 0, colOutLo = 0, colPkIn = 0, colPkOut = 0;
+    ZoneSplit zoneIn[2], zoneRes[2];
+    int zoneN = 0;
+    double zonePkIn[numZones] {}, zonePkOut[numZones] {}, zoneAvg[numZones] {}, zoneMax[numZones] {};
     double meterIn = 0, meterOut = 0, meterFall = 0.99985;
 };
 } // namespace sm

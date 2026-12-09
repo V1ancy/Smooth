@@ -210,7 +210,17 @@ void SmoothView::timerCallback()
     auto follow = [] (float& v, float target) { v = target > v ? target : v + 0.35f * (target - v); };
     follow (meterIn, proc.engine.meterInDb.load());
     follow (meterOut, proc.engine.meterOutDb.load());
+    // zone LEDs: light at once, fade over ~0.3 s
+    for (int z = 0; z < sm::Engine::numZones; ++z)
+        zoneLed[z] = std::max (proc.engine.zoneNowDb[z].load(), zoneLed[z] * 0.8f);
     repaint();
+}
+
+void SmoothView::mouseDown (const juce::MouseEvent& e)
+{
+    // click on a MAX value: reset the held maxima
+    for (auto& r : zoneMaxRect)
+        if (r.contains (e.getPosition())) { proc.engine.zoneResetMax = true; return; }
 }
 
 // ---------------------------------------------------------------- painting
@@ -303,53 +313,64 @@ void SmoothView::drawAnalysis (juce::Graphics& g, juce::Rectangle<int> d)
     drawMeterBar (g, { (float) d.getRight() - 44, (float) d.getY() + 28, 30, (float) d.getHeight() - 60 }, meterOut, "OUT");
 
     const float gx = (float) d.getX() + 58, gw = (float) d.getWidth() - 116;
-    auto wave = Rectangle<float> (gx, (float) d.getY() + 14, gw, 150);
-    const float mid = wave.getCentreY(), half = wave.getHeight() * 0.5f * 0.92f;
 
-    g.setColour (ui::dispLine);
-    g.drawHorizontalLine ((int) mid, wave.getX(), wave.getRight());
-
-    const int N = sm::Engine::scopeCols, w0 = e.scope.writeCol.load();
-    const float colW = gw / (float) N;
-    auto yOf = [&] (float v) { return mid - jlimit (-1.0f, 1.0f, v) * half; };
-    for (int i = 0; i < N; ++i)
+    // ---- three zones: LED, average shaving while it works, held max (click to reset)
+    struct Z { const char* name; const char* range; };
+    const Z zn[3] = { { "GRAVE", "< 200 Hz" }, { "MÉDIUM", "200 Hz – 3 kHz" }, { "AIGU", "> 3 kHz" } };
+    const float zw = gw / 3.0f, zy = (float) d.getY() + 22;
+    auto dbText = [] (float v) { return v < 0.05f ? String (fr ("—")) : num (-v, 1) + " dB"; };
+    for (int z = 0; z < 3; ++z)
     {
-        const int c = (w0 + i) % N;
-        const float x = wave.getX() + (float) i * colW;
-        const float oh = e.scope.outHi[c], ol = e.scope.outLo[c], ih = e.scope.inHi[c], il = e.scope.inLo[c];
-        // processed: cream above the centre line, darker below
-        g.setColour (ui::dispInk.withAlpha (0.92f));
-        if (oh > 0) g.fillRect (x, yOf (oh), colW + 0.4f, mid - yOf (oh));
-        g.setColour (ui::dispSub.withAlpha (0.55f));
-        if (ol < 0) g.fillRect (x, mid, colW + 0.4f, yOf (ol) - mid);
-        // what was removed: amber
-        g.setColour (ui::amber.withAlpha (0.9f));
-        if (ih > oh && ih > 0) g.fillRect (x, yOf (ih), colW + 0.4f, yOf (std::max (oh, 0.0f)) - yOf (ih));
-        if (il < ol && il < 0) g.fillRect (x, yOf (std::min (ol, 0.0f)), colW + 0.4f, yOf (il) - yOf (std::min (ol, 0.0f)));
-    }
+        const float x = gx + zw * (float) z, cx = x + zw * 0.5f;
+        if (z > 0)
+        {
+            g.setColour (ui::dispLine);
+            g.drawVerticalLine ((int) x, zy, zy + 168);
+        }
+        g.setColour (ui::dispInk);
+        g.setFont (ui::font (11.0f, 3, 0.18f));
+        g.drawText (fr (zn[z].name), Rectangle<float> (x, zy, zw, 14), Justification::centred);
+        g.setColour (ui::dispSub);
+        g.setFont (ui::font (9.0f, 2, 0.05f));
+        g.drawText (fr (zn[z].range), Rectangle<float> (x, zy + 16, zw, 12), Justification::centred);
 
-    // programme threshold (as seen by the low end)
-    const float thr = Decibels::decibelsToGain (e.thresholdDb.load());
-    if (thr < 1.05f && param ("smooth") > 0.01f)
-    {
-        const float ty = yOf (thr);
-        g.setColour (ui::amber.withAlpha (0.55f));
-        for (float x = wave.getX(); x < wave.getRight(); x += 7.0f)
-            g.drawLine (x, ty, std::min (x + 3.0f, wave.getRight()), ty, 1.0f);
-    }
+        // LED: brightness follows how much is being shaved right now (full at 3 dB)
+        const float lvl = jlimit (0.0f, 1.0f, zoneLed[z] / 3.0f);
+        const Point<float> c (cx, zy + 58);
+        auto led = Rectangle<float> (18, 18).withCentre (c);
+        if (lvl > 0.02f)
+        {
+            g.setColour (ui::amber.withAlpha (0.12f + 0.3f * lvl));
+            g.fillEllipse (led.expanded (4.0f + 6.0f * lvl));
+            const Colour on = ui::ledOff.interpolatedWith (ui::amber, 0.35f + 0.65f * lvl);
+            g.setGradientFill (ColourGradient (on.brighter (0.5f), c.x, c.y - 2.0f, on.darker (0.15f), c.x, led.getBottom(), true));
+        }
+        else
+            g.setGradientFill (ColourGradient (ui::ledOff.brighter (0.15f), c.x, led.getY(), ui::ledOff.darker (0.25f), c.x, led.getBottom(), false));
+        g.fillEllipse (led);
+        g.setColour (Colour (0xff5f5b55).withAlpha (0.9f));
+        g.drawEllipse (led, 0.8f);
 
-    g.setColour (ui::dispSub);
-    g.setFont (ui::font (9.0f, 3, 0.14f));
-    g.drawText (fr ("RÉDUCTION DES CRÊTES"), (int) gx, (int) wave.getBottom() + 8, 300, 12, Justification::centredLeft);
-    auto strip = Rectangle<float> (gx, wave.getBottom() + 24, gw, 24);
-    g.setColour (Colour (0xff202124));
-    g.fillRoundedRectangle (strip, 2.0f);
-    g.setColour (ui::amber);
-    for (int i = 0; i < N; ++i)
-    {
-        const float r = e.scope.red[(w0 + i) % N];
-        if (r > 0.05f) g.fillRect (strip.getX() + (float) i * colW, strip.getY(), colW + 0.4f, strip.getHeight() * jlimit (0.0f, 1.0f, r / 6.0f));
+        // average and held max
+        const float avg = e.zoneAvgDb[z].load(), mx = e.zoneMaxDb[z].load();
+        g.setColour (ui::dispSub);
+        g.setFont (ui::font (9.0f, 3, 0.12f));
+        g.drawText (fr ("MOYENNE"), Rectangle<float> (x, zy + 86, zw, 12), Justification::centred);
+        g.setColour (ui::dispInk);
+        g.setFont (ui::font (18.0f, 2));
+        g.drawText (dbText (avg), Rectangle<float> (x, zy + 99, zw, 24), Justification::centred);
+        g.setColour (ui::dispSub);
+        g.setFont (ui::font (9.0f, 3, 0.12f));
+        g.drawText ("MAX", Rectangle<float> (x, zy + 130, zw, 12), Justification::centred);
+        g.setColour (mx > 0.05f ? ui::amber : ui::dispSub);
+        g.setFont (ui::font (14.0f, 2));
+        g.drawText (dbText (mx), Rectangle<float> (x, zy + 143, zw, 20), Justification::centred);
+        zoneMaxRect[z] = Rectangle<float> (x + zw * 0.25f, zy + 128, zw * 0.5f, 38).toNearestInt();
     }
+    g.setColour (ui::dispSub.withAlpha (0.7f));
+    g.setFont (ui::font (8.5f, 2, 0.04f));
+    g.drawText (fr ("Clic sur un MAX pour remettre à zéro"), Rectangle<float> (gx, zy + 172, gw, 12), Justification::centred);
+    const float stripBottom = zy + 186;
 
     // readouts
     struct R { const char* label; String value; Colour col; };
@@ -358,7 +379,7 @@ void SmoothView::drawAnalysis (juce::Graphics& g, juce::Rectangle<int> d)
                       { "ROTATION", dbr (e.rotationDb.load()), ui::dispInk },
                       { "ÉCRÊTAGE", dbr (e.clipDb.load()), ui::dispInk },
                       { "CREST OUT", num (e.crestOutDb.load(), 1) + " dB", ui::dispInk } };
-    const float cw = gw / 4.0f, ry = strip.getBottom() + 12;
+    const float cw = gw / 4.0f, ry = stripBottom + 22;
     for (int i = 0; i < 4; ++i)
     {
         const float x = gx + cw * (float) i;

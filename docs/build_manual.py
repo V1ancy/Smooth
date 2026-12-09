@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.5"
+VERSION = "1.6"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -91,9 +91,9 @@ P("Smooth fonctionne en stéréo, à toutes les fréquences d'échantillonnage c
 # ------------------------------------------------------------------ 3
 P("3. Prise en main en une minute", h1)
 P("<b>1.</b> Insérez Smooth juste avant votre limiteur final (par exemple le Vintage Limiter d'Ozone), ou sur un bus.")
-P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton <b>Smooth</b> jusqu'à ce que la ligne "
-  "pointillée ambre de l'écran d'analyse passe juste sous les crêtes. Les parties ambre de la forme d'onde montrent ce "
-  "qui est retiré. Un à deux décibels de réduction des crêtes suffisent généralement.")
+P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton <b>Smooth</b> jusqu'à ce que les LED "
+  "de l'écran d'analyse commencent à s'allumer sur les crêtes. Les valeurs sous chaque LED indiquent combien chaque zone "
+  "est rabotée. Un à deux décibels de réduction des crêtes suffisent généralement.")
 P("<b>3.</b> En bas de la fenêtre, choisissez le <b>Caractère</b> de la courbe (Net, Ferme, Doux, Rond) et la <b>Pente</b> du seuil "
   "(Blanc, Rose, Rouge). Avec Tips activé, chaque bouton décrit son caractère au survol.")
 P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match compense la petite perte de niveau, pour juger le son et non le volume. "
@@ -155,9 +155,14 @@ table([
 
 # ------------------------------------------------------------------ 6
 P("6. Lire l'écran d'analyse", h1)
-P("La forme d'onde défile sur environ quatre secondes. Le signal traité est en crème au-dessus de la ligne centrale et en "
-  "gris en dessous. Ce qui a été retiré apparaît en <b>ambre</b>. La ligne pointillée ambre indique le seuil fixe. Le "
-  "bandeau <b>Réduction des crêtes</b> montre, instant par instant, de combien les crêtes ont baissé (pleine hauteur : 6 dB).")
+P("L'écran ne défile pas : il montre où Smooth travaille, zone par zone. <b>Grave</b> (sous 200 Hz), <b>Médium</b> "
+  "(200 Hz à 3 kHz) et <b>Aigu</b> (au-dessus de 3 kHz) ont chacune une LED et deux valeurs. La séparation en zones ne "
+  "sert qu'à l'affichage : le traitement, lui, reste d'un seul tenant.")
+P("La <b>LED</b> s'allume quand la zone est rabotée, d'autant plus fort que la réduction est grande (pleine intensité à "
+  "3 dB). <b>Moyenne</b> donne la réduction typique des crêtes de la zone pendant qu'elle travaille, sur environ deux "
+  "secondes ; elle s'efface doucement quand Smooth ne touche plus la zone. <b>Max</b> garde la plus forte réduction "
+  "atteinte depuis l'ouverture ; un clic dessus la remet à zéro. Avec la pente Rose ou Rouge, l'aigu s'allume plus tôt "
+  "que le grave : c'est le seuil incliné qui travaille.")
 P("Les relevés en bas résument la dernière fraction de seconde. <b>Crêtes</b> donne la baisse totale des crêtes, "
   "<b>Rotation</b> la part due à la rotation de phase, <b>Écrêtage</b> la part due à l'écrêtage, et "
   "<b>Crest out</b> l'écart entre crête et niveau moyen à la sortie. Les vumètres IN et OUT affichent les crêtes d'entrée "
@@ -168,7 +173,7 @@ P("7. Sur le master ou sur un bus", h1)
 P("<b>Master.</b> Placez Smooth en avant-dernier, avant le limiteur. Les crêtes arrivent près de 0 dBFS : un seuil entre "
   "−1,5 et −5 dB couvre la plupart des cas. Smooth n'a pas de plafond de sortie : c'est le rôle du limiteur qui suit.")
 P("<b>Bus.</b> Un bus de batterie ou de basse est souvent plus bas que le master : descendez simplement le seuil jusqu'à "
-  "ce que la ligne pointillée frôle les crêtes. Sur une basse ou une 808, coupez le coupe-bas si vous voulez que le sub "
+  "ce que les LED commencent à s'allumer sur les crêtes. Sur une basse ou une 808, coupez le coupe-bas si vous voulez que le sub "
   "soit arrondi lui aussi ; sur un bus de voix, préférez le caractère Rond, la pente Rouge et le coupe-bas à 35 Hz.")
 P("Le seuil étant fixe, Smooth ne touche jamais aux passages calmes. Si un morceau a de grands écarts de niveau, réglez "
   "le seuil sur son passage le plus fort : les autres passeront intacts.", note)
@@ -203,8 +208,8 @@ table([
 
 # ------------------------------------------------------------------ 10
 P("10. Questions fréquentes", h1)
-P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes : regardez la ligne pointillée et descendez "
-  "le seuil jusqu'à ce qu'elle frôle les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
+P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes : si aucune LED ne s'allume, descendez "
+  "le seuil jusqu'à ce qu'elles s'allument sur les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
 P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le caractère Net est trop franc pour la source : "
   "remontez le seuil d'un ou deux décibels, ou passez en Doux ou en Rond. Écoutez le Delta pour repérer ce qui gêne.")
 P("<b>Les aigus sont trop contenus.</b> Passez la pente de Rouge à Rose, voire Blanc.")

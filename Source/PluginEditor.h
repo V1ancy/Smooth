@@ -14,6 +14,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
@@ -53,6 +54,8 @@ private:
 
     // smoothed values for display
     float meterIn = -100, meterOut = -100;
+    float zoneLed[sm::Engine::numZones] {};
+    juce::Rectangle<int> zoneMaxRect[sm::Engine::numZones];
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SmoothView)
 };
