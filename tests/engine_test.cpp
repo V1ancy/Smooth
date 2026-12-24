@@ -64,7 +64,7 @@ int main()
     // 1. neutral (Smooth 0, rotation off, gain match off) = delayed input, bit for bit
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.detectHpf = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         auto in = programme (sr, 2.0);
         auto out = run (e, in);
         const int L = e.latency();
@@ -77,7 +77,7 @@ int main()
     // 2. latency reported = measured
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.detectHpf = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         Sig in { std::vector<float> (4000, 0.0f), std::vector<float> (4000, 0.0f) }; in.l[10] = in.r[10] = 0.5f;
         auto out = run (e, in);
         int at = -1; for (int i = 0; i < 4000; ++i) if (out.l[(size_t) i] != 0.0f) { at = i; break; }
@@ -142,7 +142,7 @@ int main()
         check (std::abs (rr) < 0.05, "phase rotation keeps rms (dB)", rr);
     }
 
-    // 7. detection low cut (complementary split): only what is under the cut passes untouched
+    // 7. detection low cut (Linkwitz-Riley split): only what is under the cut passes untouched
     {
         const size_t n = (size_t) sr * 2;
         auto sine = [&] (double f, double amp)
@@ -165,7 +165,7 @@ int main()
         check (in0 - peakOut (sub, 0) > 2.0, "cut off: the sub is smoothed like the rest (dB reduction)", in0 - peakOut (sub, 0));
         // the kick fundamental (55 Hz) is smoothed at 25 Hz (regression: the old high-pass split let it through)
         const auto kick = sine (55, 0.95);
-        check (in0 - peakOut (kick, 1) > 3.0, "25 Hz cut: 55 Hz kick smoothed (dB reduction)", in0 - peakOut (kick, 1));
+        check (in0 - peakOut (kick, 1) > 2.0, "25 Hz cut: 55 Hz kick smoothed (dB reduction)", in0 - peakOut (kick, 1));
         // ... and left alone at 100 Hz, while a 400 Hz tone is still smoothed
         check (in0 - peakOut (kick, 4) < 1.0, "100 Hz cut: 55 Hz kick left alone (dB reduction)", in0 - peakOut (kick, 4));
         check (in0 - peakOut (sine (400, 0.95), 4) > 3.0, "100 Hz cut: 400 Hz still smoothed (dB reduction)", in0 - peakOut (sine (400, 0.95), 4));
@@ -222,7 +222,7 @@ int main()
         for (int ch = 0; ch < 4; ++ch)
         {
             sm::Engine e; e.prepare (sr);
-            sm::Engine::Params p; p.smooth = 3.0; p.character = ch; p.slope = 0; p.gainMatch = false; p.phaseRotation = false; e.setParams (p);
+            sm::Engine::Params p; p.smooth = 3.0; p.character = ch; p.slope = 0; p.detectHpf = 0; p.gainMatch = false; p.phaseRotation = false; e.setParams (p);
             auto out = run (e, in);
             double diff = 0; const size_t L = (size_t) e.latency();
             for (size_t i = a; i < b; ++i) diff += std::pow (out.l[i] - in.l[i - L], 2.0);
@@ -249,7 +249,7 @@ int main()
     // 10. delta = what is removed: processed + delta ~ rotated dry
     {
         sm::Engine e1, e2; e1.prepare (sr); e2.prepare (sr);
-        sm::Engine::Params p; p.smooth = 6.0; p.gainMatch = false; p.phaseRotation = false;
+        sm::Engine::Params p; p.smooth = 6.0; p.detectHpf = 0; p.gainMatch = false; p.phaseRotation = false;
         e1.setParams (p); p.delta = true; e2.setParams (p);
         auto o1 = run (e1, in), o2 = run (e2, in);
         const size_t L = (size_t) e1.latency(); double err = 0;
@@ -260,7 +260,7 @@ int main()
     // 11. fixed threshold: a quiet passage is untouched (bit-exact), a loud one is smoothed
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 3.0; p.slope = 0; p.character = 1; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 3.0; p.detectHpf = 0; p.slope = 0; p.character = 1; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
         auto quiet = programme (sr, 3.0, 0.15), loud = programme (sr, 3.0, 0.9);
         Sig s { quiet.l, quiet.r };
         s.l.insert (s.l.end(), loud.l.begin(), loud.l.end()); s.r.insert (s.r.end(), loud.r.begin(), loud.r.end());
@@ -271,6 +271,62 @@ int main()
         check (err == 0.0, "quiet passage under the threshold: bit-exact", err);
         const double red = sm::gainToDb (peak (s.l, n3 + (size_t) sr, 2 * n3)) - sm::gainToDb (peak (out.l, n3 + (size_t) sr + L, 2 * n3));
         check (red > 1.5, "loud passage: peaks smoothed (dB)", red);
+    }
+
+    // 12. the low cut keeps the low end clean: harmonics added to a loud 50 Hz tone (1.7 gave 38 % at 60 Hz)
+    {
+        const size_t n = (size_t) sr * 2;
+        auto thd = [&] (int cut)
+        {
+            Sig s { std::vector<float> (n), std::vector<float> (n) };
+            for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.95 * std::sin (2 * sm::pi * 50 * (double) i / sr));
+            sm::Engine e; e.prepare (sr);
+            sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 0; p.detectHpf = cut; e.setParams (p);
+            auto out = run (e, s);
+            auto amp = [&] (double f) { double c = 0, q = 0; for (size_t i = n / 2; i < n; ++i) { const double w = 2 * sm::pi * f * (double) i / sr; c += out.l[i] * std::cos (w); q += out.l[i] * std::sin (w); } return std::sqrt (c * c + q * q); };
+            double h = 0; for (int k = 2; k < 20; ++k) h += std::pow (amp (50.0 * k), 2.0);
+            return 100.0 * std::sqrt (h) / amp (50.0);
+        };
+        const double off = thd (0);
+        check (off > 15.0, "cut off: the 50 Hz tone distorts (THD %)", off);
+        check (thd (1) < 0.7 * off, "25 Hz cut: cleaner than off (THD %)", thd (1));
+        check (thd (3) < 0.1, "60 Hz cut: 50 Hz tone stays clean (THD %)", thd (3));
+        check (thd (4) < 0.1, "100 Hz cut: 50 Hz tone stays clean (THD %)", thd (4));
+    }
+
+    // 13. switching the low cut while playing does not click
+    {
+        const size_t n = (size_t) sr;
+        double worst = 0;
+        for (int from = 0; from < 5; ++from) for (int to = 0; to < 5; ++to)
+        {
+            Sig s { std::vector<float> (n), std::vector<float> (n) };
+            for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.4 * std::sin (2 * sm::pi * 50 * (double) i / sr));
+            sm::Engine e; e.prepare (sr);
+            sm::Engine::Params p; p.smooth = 3.0; p.detectHpf = from; e.setParams (p);
+            e.process (s.l.data(), s.r.data(), (int) n / 2 + 100);
+            p.detectHpf = to; e.setParams (p);
+            e.process (s.l.data() + n / 2 + 100, s.r.data() + n / 2 + 100, (int) n / 2 - 100);
+            for (size_t i = n / 4; i < n; ++i) worst = std::max (worst, (double) std::abs (s.l[i] - s.l[i - 1]));
+        }
+        const double steady = 0.4 * 2 * sm::pi * 50 / sr;
+        check (worst < 1.6 * steady, "low cut switch: no click (step ratio)", worst / steady);
+    }
+
+    // 14. gain match never moves the processed signal, and brings the bypassed one to its loudness
+    {
+        auto play = [&] (bool gm, bool byp)
+        {
+            sm::Engine e; e.prepare (sr);
+            sm::Engine::Params p; p.smooth = 6.0; p.gainMatch = gm; p.bypass = byp; e.setParams (p);
+            return run (e, programme (sr, 14.0, 0.8));
+        };
+        const auto on = play (true, false), off = play (false, false), byp = play (true, true);
+        double err = 0; for (size_t i = 0; i < on.l.size(); ++i) err = std::max (err, (double) std::abs (on.l[i] - off.l[i]));
+        check (err == 0.0, "gain match leaves the processed signal bit-exact", err);
+        const size_t s0 = (size_t) sr * 12, s1 = on.l.size();
+        const double diff = sm::gainToDb (rms (byp.l, s0, s1) / rms (on.l, s0, s1));
+        check (std::abs (diff) < 0.3, "bypass is level-matched (dB)", diff);
     }
 
     std::printf (failures ? "\n%d FAILURE(S)\n" : "\nall good\n", failures);

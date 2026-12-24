@@ -6,10 +6,12 @@
 //        y = x + W^-1( clip_T(W x) - W x )
 //      W is the threshold weighting (white / pink / red tilt). When nothing is clipped the correction is
 //      exactly zero, so the dry path is never filtered.
-//      Detection low cut: complementary split. The low band is a 3rd-order low-pass L, and the clipper sees
-//      W x - L(W x). Everything above the cut reaches the clipper with no phase shift, so the kick and the
-//      808 are smoothed normally; only what is really under the cut passes untouched.
-//   -> output gain (trim), gain match
+//      Detection low cut: Linkwitz-Riley 2nd-order split placed before the clipper. Only the high band is
+//      clipped, the low band is added back. Low and high sum to a first-order all-pass, and the dry path goes
+//      through that same all-pass, so the correction stays in phase with the sound it corrects: what is under
+//      the cut is really left alone. (Up to 1.7 the correction was phase-shifted against the dry path around
+//      the cut, which distorted the low end instead of protecting it.) With the cut off, nothing is added.
+//   -> output gain (trim). Gain match never touches the processed signal: it lowers the bypassed one.
 //
 // Fixed threshold (Smooth, in dB below 0 dBFS), like the G21: only the passages that reach it are clipped.
 // The phase rotation is always on (like the G21), so even at Off the waveform is rotated. No user time constants.
@@ -413,6 +415,31 @@ inline const DiodeLadder& diodeCurve (int character)
 constexpr int numDetectCut = 5;
 inline double detectCutHz (int i) { static const double t[numDetectCut] = { 0, 25, 35, 60, 100 }; return t[std::clamp (i, 0, numDetectCut - 1)]; }
 
+// Linkwitz-Riley 2nd-order split (12 dB/oct). full = all-pass version of the input, high = full minus the low band.
+struct LowSplit
+{
+    FirstOrder lpA, lpB, ap;
+    bool on = false;
+    void reset() { lpA.z = lpB.z = ap.z = 0; }
+    void design (double cutHz, double sr)
+    {
+        on = cutHz > 0;
+        reset();
+        if (! on) return;
+        const double K = 2 * sr, w = K * std::tan (pi * cutHz / sr), n = 1.0 / (K + w);
+        lpA.b0 = lpA.b1 = w * n; lpA.a1 = (w - K) * n;
+        lpB = lpA;
+        ap.b0 = (K - w) * n; ap.b1 = -1.0; ap.a1 = (w - K) * n;
+    }
+    inline void process (double x, double& full, double& high)
+    {
+        if (! on) { full = high = x; return; }
+        const double low = lpB.process (lpA.process (x));
+        full = ap.process (x);
+        high = full + low;
+    }
+};
+
 // ---------------------------------------------------------------- engine
 class Engine
 {
@@ -451,8 +478,9 @@ public:
             s.deltaRefDelay.setup (Oversampler4::latencyBase);
             s.osClip.reset();
             s.W = s.Winv = Weighting();
-            s.hpfA.reset(); s.hpfB.reset();
+            for (auto& sp : s.split) sp.design (detectCutHz (cur.detectHpf), sr);
         }
+        splitCut = cur.detectHpf; splitIdx = 0; splitFade = 1.0;
         gmIn = gmOut = 1e-6; gm = 1.0;
         statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
@@ -469,14 +497,14 @@ public:
 
     void setParams (const Params& p)
     {
-        const bool redesign = ! designed || p.detectHpf != cur.detectHpf;
         cur = p;
         slopeTarget = slopeDb (cur.slope);
-        if (! designed || fresh) { const bool changed = slopeNow != slopeTarget; slopeNow = slopeTarget; if (changed && ! redesign) designFilters(); }
-        if (redesign) designFilters();
+        if (! designed || fresh) { slopeNow = slopeTarget; designFilters(); }
         if (fresh)
         {
             fresh = false;
+            for (auto& s : ch) s.split[splitIdx].design (detectCutHz (cur.detectHpf), sr);
+            splitCut = cur.detectHpf; splitFade = 1.0;
             outGain = dbToGain (cur.outDb); bypassMix = cur.bypass ? 1.0 : 0.0; rotMix = cur.phaseRotation ? 1.0 : 0.0;
             thr = cur.smooth > 0.01 ? dbToGain (-cur.smooth) : 1e6;
         }
@@ -496,6 +524,16 @@ public:
         const double cGm = onePoleCoef (2500.0, sr);
         const double cSlope = onePoleCoef (40.0 / 16.0, sr);   // applied every 16 samples
         const int zoneLen = std::max (1, (int) (sr * 0.05));
+        const double fadeStep = 1.0 / (0.03 * sr);
+
+        // Coupe-bas: a new position starts in the spare split and is cross-faded in over 30 ms, no click
+        if (splitFade >= 1.0 && splitCut != cur.detectHpf)
+        {
+            splitCut = cur.detectHpf;
+            splitIdx ^= 1;
+            for (auto& s : ch) s.split[splitIdx].design (detectCutHz (splitCut), sr);
+            splitFade = 0.0;
+        }
 
         for (int i = 0; i < n; ++i)
         {
@@ -533,6 +571,22 @@ public:
                 xr[c] = x[c] + rotMix * (a - x[c]);
             }
 
+            // ---- detection low cut: high = what the clipper may touch
+            double high[2];
+            for (int c = 0; c < 2; ++c)
+            {
+                const double in = xr[c];
+                ch[c].split[splitIdx].process (in, xr[c], high[c]);
+                if (splitFade < 1.0)
+                {
+                    double f0, h0;
+                    ch[c].split[splitIdx ^ 1].process (in, f0, h0);
+                    xr[c] = f0 + splitFade * (xr[c] - f0);
+                    high[c] = h0 + splitFade * (high[c] - h0);
+                }
+            }
+            if (splitFade < 1.0) splitFade = std::min (1.0, splitFade + fadeStep);
+
             double yCore[2], deltaSig[2];
             for (int c = 0; c < 2; ++c)
             {
@@ -540,8 +594,7 @@ public:
                 const double v = xr[c];
 
                 // ---- tilted-threshold soft clip, 4x, correction form
-                const double wv = st.W.process (v);
-                const double d = cur.detectHpf != 0 ? wv - st.hpfB.process (st.hpfA.process (wv)) : wv;
+                const double d = st.W.process (high[c]);
                 double r;
                 if (st.osClip.feed (d, clipOn ? (diode ? diode->gate (thr) : thr * kneeLin) : 1e30))
                 {
@@ -571,7 +624,8 @@ public:
                 }
             }
 
-            // gain match (processing loss only; Output stays a real gain)
+            // gain match: loudness lost in the processing, taken off the bypassed signal. The processed signal is
+            // never moved, so nothing rides the level of the music.
             const double inP = 0.5 * (x[0] * x[0] + x[1] * x[1]), outP = 0.5 * (yCore[0] * yCore[0] + yCore[1] * yCore[1]);
             if (inP > 1e-9)
             {
@@ -585,11 +639,11 @@ public:
             for (int c = 0; c < 2; ++c)
             {
                 auto& st = ch[c];
-                const double y3 = yCore[c] * outGain * gm;
+                const double y3 = yCore[c] * outGain;
                 const double dl = deltaSig[c];
                 const double dry = st.dryDelay.process (x[c]);
                 const double wet = cur.delta ? dl : y3;
-                y[c] = wet + bypassMix * (dry - wet);
+                y[c] = wet + bypassMix * (dry / gm - wet);
                 dryOut[c] = dry;
             }
 
@@ -664,7 +718,8 @@ private:
     {
         // phase rotation: fixed all-pass network, tuned for the best gain on asymmetric material
         // with the least loss on symmetric material and a low-end delay under 8 ms
-        Biquad ap[4], hpfA, hpfB;
+        Biquad ap[4];
+        LowSplit split[2];
         Weighting W, Winv;
         Delay xpDelay, dryDelay, deltaRefDelay;
         Oversampler4 osClip;
@@ -673,23 +728,12 @@ private:
     void designFilters()
     {
         const double slope = slopeNow;
-        const double cutF = detectCutHz (cur.detectHpf);
-        // low band of the complementary split: 18 dB/oct Butterworth low-pass (1st order + 2nd order Q = 1)
-        Biquad hA, hB;
-        if (cur.detectHpf != 0)
-        {
-            const double K = 2 * sr, w = K * std::tan (pi * cutF / sr);
-            hA.set (w, w, 0, K + w, w - K, 0);
-            hB = Biquad::lowpass (cutF, 1.0, sr);
-        }
         static const double apF[4] = { 150.0, 150.0, 700.0, 700.0 };
         for (int c = 0; c < 2; ++c)
         {
             auto& st = ch[c];
             st.W.design (sr, slope, false);
             st.Winv.design (sr, slope, true);
-            copyCoefs (st.hpfA, hA); copyCoefs (st.hpfB, hB);
-            if (cur.detectHpf == 0) { st.hpfA.reset(); st.hpfB.reset(); }
             for (int k = 0; k < 4; ++k) copyCoefs (st.ap[k], Biquad::allpass (apF[k], 0.7, sr));
         }
         designed = true;
@@ -739,6 +783,7 @@ private:
     double thr = 1e6, slopeNow = 3.0, slopeTarget = 3.0;
     double gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0, rotMix = 1.0;
     double dryOut[2] {};
+    int splitCut = 1, splitIdx = 0; double splitFade = 1.0;
 
     int statN = 0; double statDry = 0, statRot = 0, statOut = 0, statOutSq = 0, statDrySq = 0;
     ZoneSplit zoneIn[2], zoneRes[2];

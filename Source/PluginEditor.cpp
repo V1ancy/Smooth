@@ -69,7 +69,7 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     for (int i = 0; i < 5; ++i)
     {
         hpfBtn[i].setButtonText (hpfName[i]);
-        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection (18 dB/oct) : ce qui est sous cette fréquence passe intact, le reste est lissé. 25 ou 35 Hz épargnent la sub comme sur le G21, 60 Hz laisse aussi la fondamentale du kick et de la 808, 100 Hz tout le grave."));
+        hpfBtn[i].setTooltip (fr ("Coupe-bas de détection (12 dB/oct) : ce qui est sous cette fréquence reste propre, le reste est lissé. Off : le grave est écrêté comme le reste, et peut saturer. 25 ou 35 Hz épargnent la sub, 60 Hz aussi la fondamentale du kick et de la 808, 100 Hz tout le grave."));
         hpfBtn[i].setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < 4 ? juce::Button::ConnectedOnRight : 0));
         hpfBtn[i].onClick = [this, i] { setParam ("hpf", (float) i); };
         addAndMakeVisible (hpfBtn[i]);
@@ -105,7 +105,7 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     }
 
     gainMatchBtn.setButtonText ("Gain match");
-    gainMatchBtn.setTooltip (fr ("Compense lentement la perte de niveau due au lissage, pour comparer à niveau égal avec le Bypass. N'affecte pas Output."));
+    gainMatchBtn.setTooltip (fr ("Baisse le signal en Bypass au niveau du son lissé, pour comparer à niveau égal. Ne touche jamais au son traité."));
     addAndMakeVisible (gainMatchBtn);
     gainMatchAtt = std::make_unique<ButtonAtt> (proc.apvts, "gainmatch", gainMatchBtn);
 
@@ -441,6 +441,6 @@ void SmoothView::paint (juce::Graphics& g)
     {
         g.setColour (ui::sub);
         g.setFont (ui::font (11.0f, 2));
-        g.drawText (fr ("Compensation : ") + num (proc.engine.gainMatchDb.load(), 1, true) + " dB", outCol.getX() + 180, 472, 200, 14, Justification::centredLeft);
+        g.drawText (fr ("Bypass : ") + num (-proc.engine.gainMatchDb.load(), 1, true) + " dB", outCol.getX() + 180, 472, 200, 14, Justification::centredLeft);
     }
 }

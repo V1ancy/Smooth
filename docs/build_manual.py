@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.7"
+VERSION = "1.8"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -73,8 +73,8 @@ P("Smooth se place juste avant le limiteur et traite ces crêtes à sa place, d'
   "écrêter. Ensuite, ce qui dépasse encore le seuil est <b>écrêté en douceur</b>, avec un seuil qui peut baisser vers les "
   "aigus pour suivre la pente naturelle du spectre. Il n'y a aucune constante de temps : "
   "tout se passe à l'instant, sur ce qui dépasse.")
-P("Le seuil est fixe, comme sur le G21 : seuls les passages qui l'atteignent sont touchés. Sous le seuil, la sortie est "
-  "identique au bit près à l'entrée (au retard compensé près), et l'écart entre couplets et refrains est conservé.", note)
+P("Le seuil est fixe, comme sur le G21 : seuls les passages qui l'atteignent sont touchés. Sous le seuil, rien n'est "
+  "écrêté : seule la phase est modifiée, et l'écart entre couplets et refrains est conservé.", note)
 
 # ------------------------------------------------------------------ 2
 P("2. Installation", h1)
@@ -96,7 +96,7 @@ P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton
   "est rabotée. Un à deux décibels de réduction des crêtes suffisent généralement.")
 P("<b>3.</b> En bas de la fenêtre, choisissez le <b>Caractère</b> de la courbe (Net, Ferme, Doux, Rond) et la <b>Pente</b> du seuil "
   "(Blanc, Rose, Rouge). Avec Tips activé, chaque bouton décrit son caractère au survol.")
-P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match compense la petite perte de niveau, pour juger le son et non le volume. "
+P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match baisse le signal en Bypass au niveau du son lissé, pour juger le son et non le volume. "
   "Écoutez aussi <b>Delta</b> : ce qui est retiré doit rester discret, fait de claquements et de souffle, sans musique "
   "reconnaissable.")
 P("<b>5.</b> Réglez ensuite votre limiteur comme d'habitude : il devrait avoir moins de travail, pomper moins et laisser "
@@ -128,12 +128,13 @@ P("Ce qui dépasse encore le seuil est arrondi par une courbe douce, calculée �
   "4 kHz ; en Rouge, de 5 dB par octave. Comme la musique contient naturellement moins d'énergie dans les aigus, chaque "
   "zone du spectre est ainsi contenue selon son propre niveau.")
 P("Seule la correction est calculée et ajoutée au signal : quand rien ne dépasse, elle vaut exactement zéro et le signal "
-  "direct n'est ni filtré ni modifié.")
+  "direct ne subit que les filtres de phase, qui ne changent aucun niveau.")
 P("Le grave, comme sur le G21", h2)
-P("Le grave n'a pas de traitement à part : il passe par le même écrêtage que le reste. Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
+P("Avec le coupe-bas sur Off, le grave passe par le même écrêtage que le reste : il peut saturer, si c'est ce que vous cherchez. Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
   "la détection, comme le filtre d'entrée du G21 : sous 25 ou 35 Hz, le sub ne déclenche plus l'écrêtage et passe intact. "
   "À 60 Hz, la fondamentale du kick et de la 808 est épargnée elle aussi ; à 100 Hz, tout le grave, et seuls le corps et le haut du "
-  "spectre sont lissés. Ce qui est au-dessus de la fréquence choisie est lissé normalement, sans décalage de phase. "
+  "spectre sont lissés. Le grave est séparé avant l'écrêtage puis recollé en phase, donc il reste propre. La séparation est progressive : juste au-dessus "
+  "de la fréquence choisie, le lissage est partiel. Elle retarde légèrement l'extrême grave (2 à 3 ms vers 50 Hz). "
   "Ce qui passe intact revient alors au limiteur. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
   "ses résonances), il faut un outil dédié, placé en amont.")
 
@@ -144,18 +145,18 @@ table([
     ["Smooth", "Off à −18 dB (défaut −3 dB)", "Seuil fixe, en dB sous 0 dBFS. Plus on tourne vers la droite, plus le seuil descend et plus les "
                                              "crêtes sont lissées. Tout à gauche : Off. Double-clic : valeur par défaut."],
     ["Output", "−12 à +12 dB", "Gain de sortie, comme le trim du G21 : pour comparer à niveau égal ou ajuster ce qui entre dans le limiteur."],
-    ["Coupe-bas", "Off, 25, 35, 60, 100 Hz", "Filtre à 18 dB par octave sur la détection de l'écrêtage : ce qui est sous cette fréquence "
-                                      "ne déclenche pas l'écrêtage et passe intact. 25 ou 35 Hz : la sub. 60 Hz : aussi la fondamentale du kick "
+    ["Coupe-bas", "Off, 25, 35, 60, 100 Hz", "Off : le grave est écrêté comme le reste. Sinon, séparation à 12 dB par octave avant l'écrêtage : ce qui est sous cette fréquence "
+                                      "ne déclenche pas l'écrêtage et reste propre. 25 ou 35 Hz : la sub. 60 Hz : aussi la fondamentale du kick "
                                       "et de la 808. 100 Hz : tout le grave."],
     ["Caractère", "Net, Ferme, Doux (défaut), Rond", "Net et Ferme : courbes à coude, pour contenir les crêtes. Net : le plus transparent "
                                                    "sur des crêtes rares, peut durcir si le seuil est bas. Ferme : précis avec un peu de rondeur. "
                                                    "Doux et Rond : modèles de diodes (échelle germanium, Schottky, silicium ; germanium seul), "
                                                    "plus chauds et plus doux, contiennent un peu moins les pics."],
     ["Pente", "Blanc, Rose (défaut), Rouge", "Inclinaison du seuil vers les aigus : 0, −3 ou −5 dB par octave entre 500 Hz et 4 kHz."],
-    ["Gain match", "Marche / arrêt", "Compense lentement la perte de niveau due au lissage, pour comparer avec Bypass à niveau égal. "
+    ["Gain match", "Marche / arrêt", "Baisse le signal en Bypass au niveau du son lissé, pour comparer à niveau égal. Le son traité n'est jamais modifié. "
                                     "N'agit pas sur Output."],
     ["Delta", "Marche / arrêt", "N'écoute que ce que Smooth retire."],
-    ["Bypass", "Marche / arrêt", "Signal d'origine, latence compensée et sans clic. C'est aussi le bypass du DAW."],
+    ["Bypass", "Marche / arrêt", "Signal d'origine, latence compensée et sans clic, baissé au niveau du son lissé si Gain match est actif. C'est aussi le bypass du DAW."],
     ["Presets, A, B, A → B", "", "Presets d'usine et comparateur à deux mémoires (le réglage en cours est mémorisé quand on bascule)."],
     ["Tips", "Marche / arrêt", "Affiche les info-bulles au survol des réglages."],
 ], [32 * mm, 38 * mm, 100 * mm])
@@ -208,8 +209,8 @@ table([
     ["Latence", "32 échantillons (0,7 ms à 48 kHz), dus au seul suréchantillonnage. Elle est annoncée au DAW, qui la compense."],
     ["Suréchantillonnage", "×4 en deux étages demi-bande à phase linéaire, toujours actif, appliqué à la seule correction"],
     ["Rotation de phase", "Quatre passe-tout du deuxième ordre (150, 150, 700 et 700 Hz)"],
-    ["Coupe-bas de détection", "25, 35, 60 ou 100 Hz, séparation complémentaire : passe-bas Butterworth du troisième ordre (18 dB par octave), la détection reçoit le signal moins ce passe-bas, donc sans décalage de phase au-dessus de la coupure"],
-    ["Sous le seuil", "Tant que rien n'atteint le début du coude, la correction vaut exactement zéro : seule la rotation de phase s'applique."],
+    ["Coupe-bas de détection", "25, 35, 60 ou 100 Hz, séparation Linkwitz-Riley du deuxième ordre (12 dB par octave) : seule la bande haute est écrêtée, et la somme des deux bandes est un passe-tout du premier ordre"],
+    ["Sous le seuil", "Tant que rien n'atteint le début du coude, la correction vaut exactement zéro : seuls s'appliquent la rotation de phase et le passe-tout du coupe-bas."],
     ["Validation", "Testé à chaque compilation : tests du moteur, pluginval au niveau 10 (Windows et macOS) et validation Audio Unit d'Apple"],
 ], [44 * mm, 126 * mm])
 
