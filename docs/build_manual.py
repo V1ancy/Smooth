@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "1.8"
+VERSION = "1.9"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -91,8 +91,8 @@ P("Smooth fonctionne en stéréo, à toutes les fréquences d'échantillonnage c
 # ------------------------------------------------------------------ 3
 P("3. Prise en main en une minute", h1)
 P("<b>1.</b> Insérez Smooth juste avant votre limiteur final (par exemple le Vintage Limiter d'Ozone), ou sur un bus.")
-P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton <b>Smooth</b> jusqu'à ce que les LED "
-  "de l'écran d'analyse commencent à s'allumer sur les crêtes. Les valeurs sous chaque LED indiquent combien chaque zone "
+P("<b>2.</b> Lancez le passage le plus fort du morceau et tournez le gros bouton <b>Smooth</b> jusqu'à ce que les disques "
+  "de l'écran d'analyse commencent à grossir sur les crêtes. Les valeurs sous chaque disque indiquent combien chaque zone "
   "est rabotée. Un à deux décibels de réduction des crêtes suffisent généralement.")
 P("<b>3.</b> En bas de la fenêtre, choisissez le <b>Caractère</b> de la courbe (Net, Ferme, Doux, Rond) et la <b>Pente</b> du seuil "
   "(Blanc, Rose, Rouge). Avec Tips activé, chaque bouton décrit son caractère au survol.")
@@ -102,7 +102,7 @@ P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match baisse le signal en Bypass
 P("<b>5.</b> Réglez ensuite votre limiteur comme d'habitude : il devrait avoir moins de travail, pomper moins et laisser "
   "le grave plus stable à volume égal.")
 S.append(Spacer(1, 6))
-S.append(Image(os.path.join(HERE, "interface.png"), width=170 * mm, height=170 * mm * 552 / 1120))
+S.append(Image(os.path.join(HERE, "interface.png"), width=170 * mm, height=170 * mm * 470 / 860))
 P("L'interface de Smooth, avec un kick, une caisse claire et du médium.", small)
 
 # ------------------------------------------------------------------ 4
@@ -130,24 +130,23 @@ P("Ce qui dépasse encore le seuil est arrondi par une courbe douce, calculée �
 P("Seule la correction est calculée et ajoutée au signal : quand rien ne dépasse, elle vaut exactement zéro et le signal "
   "direct ne subit que les filtres de phase, qui ne changent aucun niveau.")
 P("Le grave, comme sur le G21", h2)
-P("Avec le coupe-bas sur Off, le grave passe par le même écrêtage que le reste : il peut saturer, si c'est ce que vous cherchez. Comme écrêter le sub crée vite de la distorsion d'intermodulation, le <b>coupe-bas de détection</b> l'exclut de "
-  "la détection, comme le filtre d'entrée du G21 : sous 25 ou 35 Hz, le sub ne déclenche plus l'écrêtage et passe intact. "
-  "À 60 Hz, la fondamentale du kick et de la 808 est épargnée elle aussi ; à 100 Hz, tout le grave, et seuls le corps et le haut du "
-  "spectre sont lissés. Le grave est séparé avant l'écrêtage puis recollé en phase, donc il reste propre. La séparation est progressive : juste au-dessus "
-  "de la fréquence choisie, le lissage est partiel. Elle retarde légèrement l'extrême grave (2 à 3 ms vers 50 Hz). "
-  "Ce qui passe intact revient alors au limiteur. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
+P("Le bouton <b>Grave</b> dose ce que l'écrêtage fait au kick et à la 808. À 0 dB, le grave est écrêté comme le reste. En dessous, "
+  "il est baissé avant l'écrêtage puis remonté d'autant après : il touche moins le seuil et reste plus propre. Au-dessus, il est poussé "
+  "dans l'écrêtage et sature davantage. Tant que rien n'est écrêté, le son ne change pas. À −3 dB (défaut), le grave est allégé ; à −6 dB, "
+  "la fondamentale du kick et de la 808 est presque épargnée ; à −12 dB, tout le grave passe pratiquement intact et revient au limiteur. "
+  "Plus on protège le grave, moins les crêtes baissent. Pour un vrai travail sur le grave (le resserrer, raccourcir sa queue, maîtriser "
   "ses résonances), il faut un outil dédié, placé en amont.")
 
 # ------------------------------------------------------------------ 5
+S.append(PageBreak())
 P("5. Référence des réglages", h1)
 table([
     ["Réglage", "Plage", "Rôle"],
     ["Smooth", "Off à −18 dB (défaut −3 dB)", "Seuil fixe, en dB sous 0 dBFS. Plus on tourne vers la droite, plus le seuil descend et plus les "
                                              "crêtes sont lissées. Tout à gauche : Off. Double-clic : valeur par défaut."],
     ["Output", "−12 à +12 dB", "Gain de sortie, comme le trim du G21 : pour comparer à niveau égal ou ajuster ce qui entre dans le limiteur."],
-    ["Coupe-bas", "Off, 25, 35, 60, 100 Hz", "Off : le grave est écrêté comme le reste. Sinon, séparation à 12 dB par octave avant l'écrêtage : ce qui est sous cette fréquence "
-                                      "ne déclenche pas l'écrêtage et reste propre. 25 ou 35 Hz : la sub. 60 Hz : aussi la fondamentale du kick "
-                                      "et de la 808. 100 Hz : tout le grave."],
+    ["Grave", "−12 à +6 dB (défaut −3 dB)", "Part du grave (sous 120 Hz environ) dans l'écrêtage. À gauche : protégé, propre. À 0 : écrêté comme le reste. "
+                                          "À droite : poussé, plus saturé."],
     ["Caractère", "Net, Ferme, Doux (défaut), Rond", "Net et Ferme : courbes à coude, pour contenir les crêtes. Net : le plus transparent "
                                                    "sur des crêtes rares, peut durcir si le seuil est bas. Ferme : précis avec un peu de rondeur. "
                                                    "Doux et Rond : modèles de diodes (échelle germanium, Schottky, silicium ; germanium seul), "
@@ -164,12 +163,12 @@ table([
 # ------------------------------------------------------------------ 6
 P("6. Lire l'écran d'analyse", h1)
 P("L'écran ne défile pas : il montre où Smooth travaille, zone par zone. <b>Grave</b> (sous 200 Hz), <b>Médium</b> "
-  "(200 Hz à 3 kHz) et <b>Aigu</b> (au-dessus de 3 kHz) ont chacune une LED et deux valeurs. La séparation en zones ne "
+  "(200 Hz à 3 kHz) et <b>Aigu</b> (au-dessus de 3 kHz) ont chacune un disque et deux valeurs. La séparation en zones ne "
   "sert qu'à l'affichage : le traitement, lui, reste d'un seul tenant.")
-P("La <b>LED</b> s'allume quand la zone est rabotée, d'autant plus fort que la réduction est grande (pleine intensité à "
+P("Le <b>disque</b> grossit et fonce quand la zone est rabotée, d'autant plus que la réduction est grande (taille maximale à "
   "3 dB). <b>Moyenne</b> donne la réduction typique des crêtes de la zone pendant qu'elle travaille, sur environ deux "
   "secondes ; elle s'efface doucement quand Smooth ne touche plus la zone. <b>Max</b> garde la plus forte réduction "
-  "atteinte depuis l'ouverture ; un clic dessus la remet à zéro. Avec la pente Rose ou Rouge, l'aigu s'allume plus tôt "
+  "atteinte depuis l'ouverture ; un clic dessus la remet à zéro. Avec la pente Rose ou Rouge, l'aigu réagit plus tôt "
   "que le grave : c'est le seuil incliné qui travaille.")
 P("Les relevés en bas résument la dernière fraction de seconde. <b>Crêtes</b> donne la baisse totale des crêtes, "
   "<b>Rotation</b> la part due à la rotation de phase, <b>Écrêtage</b> la part due à l'écrêtage, et "
@@ -181,8 +180,8 @@ P("7. Sur le master ou sur un bus", h1)
 P("<b>Master.</b> Placez Smooth en avant-dernier, avant le limiteur. Les crêtes arrivent près de 0 dBFS : un seuil entre "
   "−1,5 et −5 dB couvre la plupart des cas. Smooth n'a pas de plafond de sortie : c'est le rôle du limiteur qui suit.")
 P("<b>Bus.</b> Un bus de batterie ou de basse est souvent plus bas que le master : descendez simplement le seuil jusqu'à "
-  "ce que les LED commencent à s'allumer sur les crêtes. Sur une basse ou une 808, coupez le coupe-bas si vous voulez que le sub "
-  "soit arrondi lui aussi ; sur un bus de voix, préférez le caractère Rond, la pente Rouge et le coupe-bas à 35 Hz.")
+  "ce que les disques commencent à grossir sur les crêtes. Sur une basse ou une 808, mettez Grave à 0 ou au-dessus si vous voulez que le sub "
+  "soit arrondi ou saturé lui aussi ; sur un bus de voix, préférez le caractère Rond, la pente Rouge et Grave à −4 dB.")
 P("Le seuil étant fixe, Smooth ne touche jamais aux passages calmes. Si un morceau a de grands écarts de niveau, réglez "
   "le seuil sur son passage le plus fort : les autres passeront intacts.", note)
 
@@ -195,8 +194,8 @@ table([
     ["Master dense", "Seuil −5 dB, Doux, Rose", "Musique chargée, pour aider le limiteur à monter fort."],
     ["Rond et chaud", "Seuil −3,5 dB, Rond, Rouge", "Aigus arrondis, rendu plus analogique."],
     ["Bus batterie", "Seuil −8 dB, Ferme, Blanc", "Attaques arrondies sur un bus de batterie."],
-    ["Bus basse / 808", "Seuil −8 dB, Doux, Rose, coupe-bas Off", "Crêtes de basse et de 808 arrondies, sub compris."],
-    ["Bus voix", "Seuil −9 dB, Rond, Rouge, coupe-bas 35 Hz", "Consonnes et éclats de voix adoucis."],
+    ["Bus basse / 808", "Seuil −8 dB, Doux, Rose, Grave 0 dB", "Crêtes de basse et de 808 arrondies, sub compris."],
+    ["Bus voix", "Seuil −9 dB, Rond, Rouge, Grave −4 dB", "Consonnes et éclats de voix adoucis."],
 ], [36 * mm, 72 * mm, 62 * mm])
 P("Les presets sur bus supposent un bus qui crête entre −6 et −10 dBFS : ajustez le seuil à votre niveau réel.", small)
 
@@ -209,20 +208,20 @@ table([
     ["Latence", "32 échantillons (0,7 ms à 48 kHz), dus au seul suréchantillonnage. Elle est annoncée au DAW, qui la compense."],
     ["Suréchantillonnage", "×4 en deux étages demi-bande à phase linéaire, toujours actif, appliqué à la seule correction"],
     ["Rotation de phase", "Quatre passe-tout du deuxième ordre (150, 150, 700 et 700 Hz)"],
-    ["Coupe-bas de détection", "25, 35, 60 ou 100 Hz, séparation Linkwitz-Riley du deuxième ordre (12 dB par octave) : seule la bande haute est écrêtée, et la somme des deux bandes est un passe-tout du premier ordre"],
-    ["Sous le seuil", "Tant que rien n'atteint le début du coude, la correction vaut exactement zéro : seuls s'appliquent la rotation de phase et le passe-tout du coupe-bas."],
+    ["Grave", "Étagère grave à 120 Hz avant l'écrêtage, défaite exactement après, sans décalage de phase du signal direct"],
+    ["Sous le seuil", "Tant que rien n'atteint le début du coude, la correction vaut exactement zéro : seule s'applique la rotation de phase."],
     ["Validation", "Testé à chaque compilation : tests du moteur, pluginval au niveau 10 (Windows et macOS) et validation Audio Unit d'Apple"],
 ], [44 * mm, 126 * mm])
 
 # ------------------------------------------------------------------ 10
 P("10. Questions fréquentes", h1)
-P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes : si aucune LED ne s'allume, descendez "
-  "le seuil jusqu'à ce qu'elles s'allument sur les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
+P("<b>Smooth ne fait rien.</b> Le seuil est probablement au-dessus des crêtes : si aucun disque ne bouge, descendez "
+  "le seuil jusqu'à ce qu'ils grossissent sur les crêtes. Sur un bus faible, il faut souvent descendre à −8 dB ou plus.")
 P("<b>Ça sonne dur ou grésillant.</b> Le seuil est trop bas pour ce morceau, ou le caractère Net est trop franc pour la source : "
   "remontez le seuil d'un ou deux décibels, ou passez en Doux ou en Rond, dont les diodes arrondissent sans durcir. Écoutez le Delta pour repérer ce qui gêne.")
 P("<b>Les aigus sont trop contenus.</b> Passez la pente de Rouge à Rose, voire Blanc.")
-P("<b>Le grave perd du poids ou grésille.</b> Passez le coupe-bas de détection à 35 Hz : le sub ne sera plus écrêté du tout. "
-  "Si c'est le kick ou la 808 qui perdent leur impact, montez à 60 Hz, ou à 100 Hz pour laisser tout le grave au limiteur.")
+P("<b>Le grave perd du poids ou grésille.</b> Tournez Grave vers la gauche : −6 dB protège le kick et la 808, −12 dB laisse tout "
+  "le grave au limiteur.")
 P("<b>Pourquoi la rotation de phase n'a-t-elle pas d'interrupteur ?</b> Elle fait partie du traitement, comme un circuit "
   "fixe : elle abaisse les crêtes des sources asymétriques sans aucune distorsion, ce qui laisse moins à écrêter. Sur des "
   "formes d'onde déjà symétriques, elle peut monter légèrement les crêtes.")

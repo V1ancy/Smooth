@@ -49,7 +49,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmoothProcessor::createLayou
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output", NormalisableRange<float> (-12, 12, 0.1f), 0.0f, db (true)));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "character", 1 }, u8 ("Caract\xc3\xa8re"), StringArray { "Net", "Ferme", "Doux", "Rond" }, 2));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "slope", 1 }, "Pente", StringArray { "Blanc", "Rose", "Rouge" }, 1));
-    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "hpf", 3 }, "Detection Low Cut", StringArray { "Off", "25 Hz", "35 Hz", "60 Hz", "100 Hz" }, 1));
+    NormalisableRange<float> lowRange (-12.0f, 6.0f, 0.1f); lowRange.setSkewForCentre (0.0f);
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "low", 1 }, "Grave", lowRange, -3.0f, db (true)));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "gainmatch", 1 }, "Gain Match", true));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "delta", 1 }, "Delta", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 1 }, "Bypass", false));
@@ -65,7 +66,7 @@ void SmoothProcessor::updateEngineParams()
     p.character = juce::jlimit (0, 3, (int) v ("character"));
     p.slope = juce::jlimit (0, 2, (int) v ("slope"));
     p.phaseRotation = true;   // always on, like the G21
-    p.detectHpf = juce::jlimit (0, sm::numDetectCut - 1, (int) v ("hpf"));
+    p.lowDb = v ("low");
     p.outDb = v ("output");
     p.gainMatch = v ("gainmatch") > 0.5;
     p.delta = v ("delta") > 0.5;
@@ -108,6 +109,19 @@ void SmoothProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto state = juce::ValueTree::fromXml (*xml);
+            // sessions saved up to 1.8: the detection low cut becomes the closest Grave setting
+            if (auto old = state.getChildWithProperty ("id", "hpf"); old.isValid())
+            {
+                static const float near[5] = { 0.0f, -3.0f, -4.0f, -6.0f, -12.0f };
+                if (! state.getChildWithProperty ("id", "low").isValid())
+                {
+                    juce::ValueTree low (old.getType());
+                    low.setProperty ("id", "low", nullptr);
+                    low.setProperty ("value", near[juce::jlimit (0, 4, (int) old.getProperty ("value"))], nullptr);
+                    state.appendChild (low, nullptr);
+                }
+                state.removeChild (old, nullptr);
+            }
             uiScale = juce::jlimit (0.6f, 1.6f, (float) (double) state.getProperty ("editorScale", 1.0));
             apvts.replaceState (state);
         }
@@ -147,8 +161,8 @@ void SmoothProcessor::applyPreset (int index)
         case 2: set ("smooth", 5.0f); break;
         case 3: set ("smooth", 3.5f); set ("character", 3); set ("slope", 2); break;
         case 4: set ("smooth", 8.0f); set ("character", 1); set ("slope", 0); break;
-        case 5: set ("smooth", 8.0f); set ("hpf", 0); break;
-        case 6: set ("smooth", 9.0f); set ("character", 3); set ("slope", 2); set ("hpf", 2); break;
+        case 5: set ("smooth", 8.0f); set ("low", 0.0f); break;
+        case 6: set ("smooth", 9.0f); set ("character", 3); set ("slope", 2); set ("low", -4.0f); break;
         default: break;
     }
 }

@@ -10,7 +10,7 @@ class SmoothView : public juce::Component, private juce::Timer
 public:
     explicit SmoothView (SmoothProcessor&);
     ~SmoothView() override;
-    static constexpr int baseW = 1120, baseH = 552;
+    static constexpr int baseW = 860, baseH = 470;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -33,24 +33,20 @@ private:
     float param (const juce::String& id) const;
     juce::String paramText (const juce::String& id) const;
 
-    void drawPanel (juce::Graphics&, juce::Rectangle<int>, const juce::String& title, const juce::String& sub = {});
-    void drawKnobCaption (juce::Graphics&, const Knob&, int titleSize, int valueSize, bool valueBold = false);
-    void drawAnalysis (juce::Graphics&, juce::Rectangle<int> display);
-    void drawMeterBar (juce::Graphics&, juce::Rectangle<float>, float db, const juce::String& label);
-    static void drawLed (juce::Graphics&, juce::Point<float> centre, bool on, float d = 7.0f);
+    void drawAnalysis (juce::Graphics&);
 
     SmoothProcessor& proc;
-    HardwareLookAndFeel lnf;
+    WashLookAndFeel lnf;
 
-    Knob smoothKnob, outKnob;
+    Knob smoothKnob, outKnob, lowKnob;
 
     juce::ComboBox presetBox;
-    juce::TextButton abBtn[2], copyBtn, bypassBtn { "Bypass" }, hpfBtn[5], charBtn[4], slopeBtn[3];
+    juce::TextButton abBtn[2], copyBtn, bypassBtn { "bypass" }, charBtn[4], slopeBtn[3];
     juce::ToggleButton tipsBtn, gainMatchBtn, deltaBtn;
     std::unique_ptr<ButtonAtt> tipsAtt, gainMatchAtt, deltaAtt, bypassAtt;
     std::unique_ptr<juce::TooltipWindow> tooltipWindow;
 
-    juce::Rectangle<int> lissagePanel, analysePanel, avancePanel, display, charCol, slopeCol, outCol, hpfLabel;
+    juce::Rectangle<int> display { 398, 62, 436, 314 }, charTrack, slopeTrack, outTrack;
 
     // smoothed values for display
     float meterIn = -100, meterOut = -100;

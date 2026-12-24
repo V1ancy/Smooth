@@ -10,6 +10,10 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
     std::unique_ptr<juce::AudioProcessor> p (createPluginFilter());
+    for (int i = 2; i < argc; ++i)   // parameter=value
+        if (const juce::String kv (argv[i]); kv.contains ("="))
+            if (auto* prm = static_cast<SmoothProcessor*> (p.get())->apvts.getParameter (kv.upToFirstOccurrenceOf ("=", false, false)))
+                prm->setValueNotifyingHost (prm->convertTo0to1 (kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue()));
     p->setPlayConfigDetails (2, 2, 48000, 512);
     p->prepareToPlay (48000, 512);
     juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi; juce::Random rnd (3);
@@ -32,10 +36,20 @@ int main (int argc, char** argv)
     std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
     auto& v = static_cast<SmoothEditor*> (ed.get())->view;
     for (int k = 0; k < 400; ++k) { fill(); p->processBlock (buf, midi); if (k % 4 == 0) v.timerCallback(); }
-    juce::Image img (juce::Image::ARGB, v.getWidth(), v.getHeight(), true);
-    { juce::Graphics g (img); v.paintEntireComponent (g, true); }
+    juce::Image img (juce::Image::ARGB, v.getWidth() * 2, v.getHeight() * 2, true);
+    { juce::Graphics g (img); g.addTransform (juce::AffineTransform::scale (2.0f)); v.paintEntireComponent (g, true); }
     juce::File out (argc > 1 ? argv[1] : "/tmp/smooth_ui.png"); out.deleteFile();
     juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (img, os);
+    // a session saved with 1.8 (low cut at 60 Hz) opens with the matching Grave setting
+    {
+        auto& sp = static_cast<SmoothProcessor&> (*p);
+        auto s = sp.apvts.copyState();
+        s.removeChild (s.getChildWithProperty ("id", "low"), nullptr);
+        juce::ValueTree old ("PARAM"); old.setProperty ("id", "hpf", nullptr); old.setProperty ("value", 3.0, nullptr); s.appendChild (old, nullptr);
+        juce::MemoryBlock mb; juce::AudioProcessor::copyXmlToBinary (*s.createXml(), mb);
+        sp.setStateInformation (mb.getData(), (int) mb.getSize());
+        std::printf ("session 1.8, coupe-bas 60 Hz -> Grave %.1f dB\n", (double) sp.apvts.getRawParameterValue ("low")->load());
+    }
     std::printf ("latency %d\n", p->getLatencySamples());
     ed.reset(); p.reset();
     return 0;
