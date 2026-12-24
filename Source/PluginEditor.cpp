@@ -18,8 +18,8 @@ const char* charText[4] = {
 const char* slopeName[3] = { "blanc", "rose", "rouge" };
 const char* slopeText[3] = {
     "Blanc. Même seuil à toutes les fréquences (Clip Range White sur le G21).",
-    "Rose. Le seuil baisse de 3 dB/oct entre 500 Hz et 4 kHz : chaque zone est traitée selon son niveau naturel, les aigus sont contenus un peu plus tôt.",
-    "Rouge. Le seuil baisse de 5 dB/oct entre 500 Hz et 4 kHz : aigus contenus nettement plus tôt, pour adoucir une source brillante ou agressive."
+    "Rose. Le seuil baisse de 1 dB/oct entre 500 Hz et 4 kHz : les aigus sont contenus un peu plus tôt.",
+    "Rouge. Le seuil baisse de 2 dB/oct entre 500 Hz et 4 kHz, calé sur le Clip Range Red du G21 : aigus contenus plus tôt, pour une source brillante ou agressive."
 };
 }
 
@@ -28,8 +28,8 @@ SmoothView::SmoothView (SmoothProcessor& p) : proc (p)
     setLookAndFeel (&lnf);
 
     setupKnob (smoothKnob, "smooth", "smooth",
-               fr ("Seuil de lissage, en dB sous 0 dBFS. Seules les crêtes qui le dépassent sont adoucies (après la rotation de "
-                   "phase) : les passages plus calmes restent intacts. Descends-le jusqu'à ce que les disques réagissent sur les crêtes "
+               fr ("Seuil de lissage, en dB sous 0 dBFS. Seules les crêtes qui le dépassent sont adoucies "
+                   ": les passages plus calmes ne bougent presque pas. Descends-le jusqu'à ce que les disques réagissent sur les crêtes "
                    "des passages forts. Sur un bus moins fort, descends le seuil. Tout à gauche : Off."));
     setupKnob (outKnob, "output", "sortie", fr ("Gain de sortie, comme le trim du G21 : pour comparer à niveau égal ou ajuster ce qui entre dans le limiteur."));
 
@@ -238,13 +238,13 @@ void SmoothView::drawAnalysis (juce::Graphics& g)
 
     // ---- readouts
     struct Rd { const char* label; String value; };
-    const Rd rd[4] = { { "crêtes", num (-e.peakRedDb.load(), 1) + " dB" }, { "rotation", num (-e.rotationDb.load(), 1) + " dB" },
-                       { "écrêtage", num (-e.clipDb.load(), 1) + " dB" }, { "crest out", num (e.crestOutDb.load(), 1) + " dB" } };
+    const Rd rd[3] = { { "crêtes", num (-e.peakRedDb.load(), 1) + " dB" }, { "crest in", num (e.crestInDb.load(), 1) + " dB" },
+                       { "crest out", num (e.crestOutDb.load(), 1) + " dB" } };
     g.setColour (ui::ink.withAlpha (0.14f));
     g.fillRect ((float) display.getX() + 18, 306.0f, (float) display.getWidth() - 36, 1.0f);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 3; ++i)
     {
-        const Rectangle<float> c ((float) display.getX() + 14 + 102.0f * (float) i, 316, 102, 17);
+        const Rectangle<float> c ((float) display.getX() + 14 + 136.0f * (float) i, 316, 136, 17);
         ui::text (g, fr (rd[i].label), c, 13.0f, 1, centred);
         ui::text (g, rd[i].value, c.translated (0, 18).withHeight (24), 17.0f, 2, centred, i == 0 ? ui::deep : ui::ink);
     }

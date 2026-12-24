@@ -1,18 +1,21 @@
 // Smooth - pre-limiter peak smoother (Dietcoke audio)
 //
 // Signal flow, per sample (stereo):
-//   phase rotation (fixed all-pass network, automatic like the Gyraf G21)
-//   -> tilted-threshold soft clip, 4x oversampled, in correction form:
+//   tilted-threshold soft clip, 4x oversampled, in correction form:
 //        y = x + W^-1( clip_T(W x) - W x )
 //      W is the threshold weighting (white / pink / red tilt). When nothing is clipped the correction is
-//      exactly zero, so the dry path is never filtered.
+//      exactly zero, so the dry path is never filtered. Only what is removed is shifted in phase (20 Hz
+//      high-pass on the removed part, like the coupling of the hardware, plus the inverse weighting): a phase shift
+//      on the peaks, nothing on the rest.
 //      Grave (low bias): a low shelf in the same weighting. Below 0 dB the low end is turned down before the
 //      clipper and the correction is turned back up after it, so the kick and the 808 are protected; above
 //      0 dB they are pushed into the clipper. Undone exactly, no extra phase shift on the dry path.
 //   -> output gain (trim). Gain match never touches the processed signal: it lowers the bypassed one.
 //
 // Fixed threshold (Smooth, in dB below 0 dBFS), like the G21: only the passages that reach it are clipped.
-// The phase rotation is always on (like the G21), so even at Off the waveform is rotated. No user time constants.
+// Under the knee, Net and Ferme return the input bit for bit; the diode models (Doux, Rond) bend very slightly
+// before the threshold, as diodes do. No user time constants.
+// Slopes and defaults were set against recordings of a real G21 (dry / processed pairs).
 #pragma once
 
 #include <algorithm>
@@ -74,11 +77,6 @@ struct Biquad
         Biquad b; const double w = 2 * pi * f / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
         b.set (al, 0, -al, 1 + al, -2 * c, 1 - al); return b;
     }
-    static Biquad allpass (double f, double q, double sr)
-    {
-        Biquad b; const double w = 2 * pi * f / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
-        b.set (1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al); return b;
-    }
     static Biquad peaking (double f, double q, double db, double sr)
     {
         Biquad b; const double A = std::pow (10.0, db / 40.0), w = 2 * pi * f / sr, c = std::cos (w), al = std::sin (w) / (2 * q);
@@ -120,7 +118,7 @@ struct FirstOrder
 };
 
 // Threshold weighting W (or its exact inverse): a rising tilt that lowers the clip threshold towards the
-// highs (pink: -3 dB/oct, red: -5 dB/oct). Unity in the low end.
+// highs (pink: -1 dB/oct, red: -2 dB/oct). Unity in the low end.
 struct Weighting
 {
     static constexpr int maxSections = 8;
@@ -410,6 +408,7 @@ inline const DiodeLadder& diodeCurve (int character)
 
 // Grave: corner of the low shelf (-3 dB is close to the former 25-35 Hz low cut, -6 dB to 60 Hz, -12 dB to 100 Hz)
 constexpr double lowBiasHz = 120.0;
+constexpr double removedHpHz = 20.0;   // phase shift of the removed part, measured on the G21: about +10 deg at 100 Hz
 
 // ---------------------------------------------------------------- engine
 class Engine
@@ -419,9 +418,8 @@ public:
     {
         double smooth = 3.0;         // dB below 0 dBFS where peaks start being smoothed (0 = off)
         int character = 2;           // clip curve, like the G21's diode selector: 0 Net, 1 Ferme (knee curves), 2 Doux, 3 Rond (diode ladders)
-        int slope = 1;               // threshold tilt, like the G21's Clip Range: 0 White (flat), 1 Pink (-3 dB/oct), 2 Red (-5 dB/oct)
-        bool phaseRotation = true;   // always on in the plugin (kept switchable for the tests)
-        double lowDb = -3.0;         // Grave: how hard the low end hits the clipper, -12 (protected) to +6 dB (pushed)
+        int slope = 1;               // threshold tilt, like the G21's Clip Range: 0 White (flat), 1 Pink (-1 dB/oct), 2 Red (-2 dB/oct)
+        double lowDb = 0.0;          // Grave: how hard the low end hits the clipper, -12 (protected) to +6 dB (pushed)
         double outDb = 0.0;
         bool gainMatch = true, delta = false, bypass = false;
     };
@@ -434,7 +432,7 @@ public:
     static constexpr double zoneSplitLo = 200.0, zoneSplitHi = 3000.0;
     std::atomic<float> zoneNowDb[numZones] {}, zoneAvgDb[numZones] {}, zoneMaxDb[numZones] {};
     std::atomic<bool> zoneResetMax { false };
-    std::atomic<float> peakRedDb { 0 }, rotationDb { 0 }, clipDb { 0 }, crestOutDb { 0 }, crestInDb { 0 },
+    std::atomic<float> peakRedDb { 0 }, crestOutDb { 0 }, crestInDb { 0 },
                        meterInDb { -100 }, meterOutDb { -100 }, gainMatchDb { 0 }, thresholdDb { 0 };
 
     void prepare (double sampleRate)
@@ -443,16 +441,16 @@ public:
         for (int c = 0; c < 2; ++c)
         {
             auto& s = ch[c];
-            for (auto& a : s.ap) a.reset();
             s.xpDelay.setup (Oversampler4::latencyBase);
             s.dryDelay.setup (Oversampler4::latencyBase);
             s.deltaRefDelay.setup (Oversampler4::latencyBase);
             s.osClip.reset();
             s.W = s.Winv = Weighting();
             s.S = s.Sinv = Biquad();
+            s.R = FirstOrder();
         }
         gmIn = gmOut = 1e-6; gm = 1.0;
-        statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
+        statN = 0; statDry = statOut = statOutSq = statDrySq = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
         for (int c = 0; c < 2; ++c) { zoneIn[c].prepare (sr); zoneRes[c].prepare (sr); }
         diodeCurve (2); diodeCurve (3);   // build the diode tables here, never on the audio thread
@@ -473,7 +471,7 @@ public:
         if (fresh)
         {
             fresh = false;
-            outGain = dbToGain (cur.outDb); bypassMix = cur.bypass ? 1.0 : 0.0; rotMix = cur.phaseRotation ? 1.0 : 0.0;
+            outGain = dbToGain (cur.outDb); bypassMix = cur.bypass ? 1.0 : 0.0;
             thr = cur.smooth > 0.01 ? dbToGain (-cur.smooth) : 1e6;
         }
     }
@@ -516,7 +514,6 @@ public:
             }
             outGain = glide (outGain, outTarget, cOut);
             bypassMix = glide (bypassMix, cur.bypass ? 1.0 : 0.0, cMix);
-            rotMix = glide (rotMix, cur.phaseRotation ? 1.0 : 0.0, cMix);
             // threshold moves smoothly when the knob turns (log domain)
             if (thr != thrTarget)
             {
@@ -528,21 +525,11 @@ public:
                 }
             }
 
-            // ---- phase rotation
-            double xr[2];
-            for (int c = 0; c < 2; ++c)
-            {
-                double a = x[c];
-                for (auto& f : ch[c].ap) a = f.process (a);
-                xr[c] = x[c] + rotMix * (a - x[c]);
-            }
-
-
             double yCore[2], deltaSig[2];
             for (int c = 0; c < 2; ++c)
             {
                 auto& st = ch[c];
-                const double v = xr[c];
+                const double v = x[c];
 
                 // ---- tilted-threshold soft clip, 4x, correction form
                 const double d = st.S.process (st.W.process (v));
@@ -557,7 +544,7 @@ public:
                 }
                 else r = st.osClip.downZeros();
                 const double xpD = st.xpDelay.process (v);
-                const double rw = st.Winv.process (st.Sinv.process (r));
+                const double rw = st.R.process (st.Winv.process (st.Sinv.process (r)));
                 yCore[c] = xpD + rw;
                 deltaSig[c] = st.deltaRefDelay.process (v) - yCore[c];
 
@@ -602,10 +589,8 @@ public:
             {
                 const double dA = std::max (std::abs (dryOut[0]), std::abs (dryOut[1]));
                 const double oA = std::max (std::abs (y[0]), std::abs (y[1]));
-                const double rA = std::max (std::abs (xr[0]), std::abs (xr[1]));
                 const double cA = std::max (std::abs (yCore[0]), std::abs (yCore[1]));
                 statDry = std::max (statDry, std::max (std::abs (x[0]), std::abs (x[1])));
-                statRot = std::max (statRot, rA);
                 statOut = std::max (statOut, cA);
                 statDrySq += inP; statOutSq += outP;
                 if (++statN >= (int) (sr * 0.35)) publishStats();
@@ -667,11 +652,9 @@ public:
 private:
     struct Channel
     {
-        // phase rotation: fixed all-pass network, tuned for the best gain on asymmetric material
-        // with the least loss on symmetric material and a low-end delay under 8 ms
-        Biquad ap[4];
         Biquad S, Sinv;
         Weighting W, Winv;
+        FirstOrder R;
         Delay xpDelay, dryDelay, deltaRefDelay;
         Oversampler4 osClip;
     } ch[2];
@@ -686,19 +669,19 @@ private:
     void designFilters()
     {
         const double slope = slopeNow;
-        static const double apF[4] = { 150.0, 150.0, 700.0, 700.0 };
         for (int c = 0; c < 2; ++c)
         {
             auto& st = ch[c];
             st.W.design (sr, slope, false);
             st.Winv.design (sr, slope, true);
-            for (int k = 0; k < 4; ++k) copyCoefs (st.ap[k], Biquad::allpass (apF[k], 0.7, sr));
+            const double k = std::tan (pi * removedHpHz / sr);
+            st.R.b0 = 1.0 / (1.0 + k); st.R.b1 = -st.R.b0; st.R.a1 = (k - 1.0) / (k + 1.0);
         }
         designShelf();
         designed = true;
     }
 
-    static double slopeDb (int s) { return s == 0 ? 0.0 : s == 1 ? 3.0 : 5.0; }
+    static double slopeDb (int s) { return s == 0 ? 0.0 : s == 1 ? 1.0 : 2.0; }
     static void copyCoefs (Biquad& d, const Biquad& s) { d.b0 = s.b0; d.b1 = s.b1; d.b2 = s.b2; d.a1 = s.a1; d.a2 = s.a2; }
 
     void publishStats()
@@ -707,15 +690,12 @@ private:
         const double dryRms = std::sqrt (statDrySq / statN), outRms = std::sqrt (statOutSq / statN);
         if (statDry > 1e-5)
         {
-            const double rot = std::max (0.0, gainToDb (statDry) - gainToDb (statRot));
             const double tot = std::max (0.0, gainToDb (statDry) - gainToDb (statOut));
-            smoothTo (rotationDb, rot);
             smoothTo (peakRedDb, tot);
-            smoothTo (clipDb, std::max (0.0, tot - rot));
             smoothTo (crestOutDb, gainToDb (statOut) - gainToDb (std::max (outRms, 1e-9)));
             smoothTo (crestInDb, gainToDb (statDry) - gainToDb (std::max (dryRms, 1e-9)));
         }
-        statN = 0; statDry = statRot = statOut = statOutSq = statDrySq = 0;
+        statN = 0; statDry = statOut = statOutSq = statDrySq = 0;
     }
 
     void publishZones()
@@ -739,12 +719,12 @@ private:
     Params cur;
     bool designed = false, fresh = true;
     double sr = 48000.0;
-    double thr = 1e6, slopeNow = 3.0, slopeTarget = 3.0;
-    double gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0, rotMix = 1.0;
+    double thr = 1e6, slopeNow = 1.0, slopeTarget = 1.0;
+    double gmIn = 1e-6, gmOut = 1e-6, gm = 1.0, outGain = 1.0, bypassMix = 0.0;
     double dryOut[2] {};
-    double lowNow = -3.0;
+    double lowNow = 0.0;
 
-    int statN = 0; double statDry = 0, statRot = 0, statOut = 0, statOutSq = 0, statDrySq = 0;
+    int statN = 0; double statDry = 0, statOut = 0, statOutSq = 0, statDrySq = 0;
     ZoneSplit zoneIn[2], zoneRes[2];
     int zoneN = 0;
     double zonePkIn[numZones] {}, zonePkOut[numZones] {}, zoneAvg[numZones] {}, zoneMax[numZones] {};

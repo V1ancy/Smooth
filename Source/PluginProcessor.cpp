@@ -50,7 +50,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmoothProcessor::createLayou
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "character", 1 }, u8 ("Caract\xc3\xa8re"), StringArray { "Net", "Ferme", "Doux", "Rond" }, 2));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "slope", 1 }, "Pente", StringArray { "Blanc", "Rose", "Rouge" }, 1));
     NormalisableRange<float> lowRange (-12.0f, 6.0f, 0.1f); lowRange.setSkewForCentre (0.0f);
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "low", 1 }, "Grave", lowRange, -3.0f, db (true)));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "low", 1 }, "Grave", lowRange, 0.0f, db (true)));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "gainmatch", 1 }, "Gain Match", true));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "delta", 1 }, "Delta", false));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 1 }, "Bypass", false));
@@ -65,7 +65,6 @@ void SmoothProcessor::updateEngineParams()
     p.smooth = v ("smooth");
     p.character = juce::jlimit (0, 3, (int) v ("character"));
     p.slope = juce::jlimit (0, 2, (int) v ("slope"));
-    p.phaseRotation = true;   // always on, like the G21
     p.lowDb = v ("low");
     p.outDb = v ("output");
     p.gainMatch = v ("gainmatch") > 0.5;
@@ -161,7 +160,7 @@ void SmoothProcessor::applyPreset (int index)
         case 2: set ("smooth", 5.0f); break;
         case 3: set ("smooth", 3.5f); set ("character", 3); set ("slope", 2); break;
         case 4: set ("smooth", 8.0f); set ("character", 1); set ("slope", 0); break;
-        case 5: set ("smooth", 8.0f); set ("low", 0.0f); break;
+        case 5: set ("smooth", 8.0f); set ("low", -3.0f); break;
         case 6: set ("smooth", 9.0f); set ("character", 3); set ("slope", 2); set ("low", -4.0f); break;
         default: break;
     }

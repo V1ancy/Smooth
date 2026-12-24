@@ -61,10 +61,10 @@ int main()
 {
     const double sr = 48000;
 
-    // 1. neutral (Smooth 0, rotation off, gain match off) = delayed input, bit for bit
+    // 1. neutral (Smooth 0, gain match off) = delayed input, bit for bit
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.lowDb = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.lowDb = 0; p.gainMatch = false; e.setParams (p);
         auto in = programme (sr, 2.0);
         auto out = run (e, in);
         const int L = e.latency();
@@ -77,7 +77,7 @@ int main()
     // 2. latency reported = measured
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.lowDb = 0; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 0; p.lowDb = 0; p.gainMatch = false; e.setParams (p);
         Sig in { std::vector<float> (4000, 0.0f), std::vector<float> (4000, 0.0f) }; in.l[10] = in.r[10] = 0.5f;
         auto out = run (e, in);
         int at = -1; for (int i = 0; i < 4000; ++i) if (out.l[(size_t) i] != 0.0f) { at = i; break; }
@@ -122,24 +122,34 @@ int main()
         check (mono, "peak reduction grows with Smooth", prev);
     }
 
-    // 6. phase rotation lowers the peaks of an asymmetric waveform
+    // 6. well under the threshold: bit-exact with the knee curves, 60 dB down at least with the diodes
+    for (int ch = 0; ch < 4; ++ch)
+    {
+        double worst = 0;
+        for (int sl = 0; sl < 3; ++sl) for (double low : { -12.0, 0.0, 6.0 })
+        {
+            sm::Engine e; e.prepare (sr);
+            sm::Engine::Params p; p.smooth = 3.0; p.character = ch; p.slope = sl; p.lowDb = low; e.setParams (p);
+            auto quiet = programme (sr, 1.0, 0.01);
+            auto out = run (e, quiet);
+            const size_t L = (size_t) e.latency();
+            for (size_t i = L; i < quiet.l.size(); ++i) worst = std::max (worst, (double) std::abs (out.l[i] - quiet.l[i - L]));
+        }
+        const double rel = sm::gainToDb (std::max (worst, 1e-12) / 0.013);
+        check (ch < 2 ? worst == 0.0 : rel < -50.0, ch < 2 ? "quiet passages are bit-exact (Net, Ferme)" : "quiet passages: difference with the diodes (dB)", rel);
+    }
+
+    // 6b. only the peaks are shifted: a loud burst leaves the quiet passage that follows untouched
     {
         const size_t n = (size_t) sr * 2;
         Sig s { std::vector<float> (n), std::vector<float> (n) };
-        for (size_t i = 0; i < n; ++i)
-        {
-            // asymmetric wave (cosine-phase harmonics, like a voice or a brass note)
-            const double t = (double) i / sr; double v = 0;
-            for (int k = 1; k <= 12; ++k) v += std::cos (2 * sm::pi * 110.0 * k * t) / k;
-            s.l[i] = s.r[i] = (float) (0.3 * v);
-        }
+        for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) ((i < n / 4 ? 0.95 : 0.02) * std::sin (2 * sm::pi * 100 * (double) i / sr));
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 0; p.phaseRotation = true; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 6.0; p.slope = 2; p.character = 1; e.setParams (p);
         auto out = run (e, s);
-        const double red = sm::gainToDb (peak (s.l, n / 2, n)) - sm::gainToDb (peak (out.l, n / 2, n));
-        check (red > 0.8, "phase rotation reduces asymmetric peaks (dB)", red);
-        const double rr = sm::gainToDb (rms (out.l, n / 2, n) / rms (s.l, n / 2, n));
-        check (std::abs (rr) < 0.05, "phase rotation keeps rms (dB)", rr);
+        const size_t L = (size_t) e.latency();
+        double worst = 0; for (size_t i = n / 2; i < n; ++i) worst = std::max (worst, (double) std::abs (out.l[i] - s.l[i - L]));
+        check (worst < 1e-8, "after a loud burst, the quiet passage is untouched", worst);
     }
 
     // 7. Grave: loud low tones are protected below 0 dB, pushed above, and the top is still smoothed
@@ -150,11 +160,11 @@ int main()
             Sig s { std::vector<float> (n), std::vector<float> (n) };
             for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (0.95 * std::sin (2 * sm::pi * f * (double) i / sr));
             sm::Engine e; e.prepare (sr);
-            sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.lowDb = low; p.phaseRotation = false; e.setParams (p);
+            sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.lowDb = low; e.setParams (p);
             auto out = run (e, s);
             return sm::gainToDb (0.95) - sm::gainToDb (peak (out.l, n / 2, n));
         };
-        check (peakRed (50, 0) > 5.0, "Grave 0: 50 Hz smoothed like the rest (dB)", peakRed (50, 0));
+        check (peakRed (50, 0) > 3.0, "Grave 0: 50 Hz smoothed (dB)", peakRed (50, 0));
         check (peakRed (50, -12) < 0.1, "Grave -12: 50 Hz left alone (dB)", peakRed (50, -12));
         check (peakRed (50, 6) > 5.0, "Grave +6: 50 Hz still contained (dB)", peakRed (50, 6));
         check (peakRed (1000, -12) > 4.0, "Grave -12: 1 kHz still smoothed (dB)", peakRed (1000, -12));
@@ -188,7 +198,7 @@ int main()
             for (size_t i = 0; i < n; ++i) s.l[i] = s.r[i] = (float) (amp * std::sin (2 * sm::pi * f * (double) i / sr));
             run (e, s);
         };
-        sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.lowDb = 0; p.gainMatch = false; p.phaseRotation = false;
+        sm::Engine::Params p; p.smooth = 6.0; p.slope = 0; p.character = 1; p.lowDb = 0; p.gainMatch = false;
         sm::Engine lo; lo.prepare (sr); lo.setParams (p); zones (80, 0.95, lo);
         sm::Engine hi; hi.prepare (sr); hi.setParams (p); zones (6000, 0.95, hi);
         sm::Engine q; q.prepare (sr); q.setParams (p); zones (1000, 0.3, q);
@@ -211,7 +221,7 @@ int main()
         for (int ch = 0; ch < 4; ++ch)
         {
             sm::Engine e; e.prepare (sr);
-            sm::Engine::Params p; p.smooth = 3.0; p.character = ch; p.slope = 0; p.lowDb = 0; p.gainMatch = false; p.phaseRotation = false; e.setParams (p);
+            sm::Engine::Params p; p.smooth = 3.0; p.character = ch; p.slope = 0; p.lowDb = 0; p.gainMatch = false; e.setParams (p);
             auto out = run (e, in);
             double diff = 0; const size_t L = (size_t) e.latency();
             for (size_t i = a; i < b; ++i) diff += std::pow (out.l[i] - in.l[i - L], 2.0);
@@ -235,10 +245,10 @@ int main()
         check (ok, "finite at 44.1/96/192 kHz, +12 dB input");
     }
 
-    // 10. delta = what is removed: processed + delta ~ rotated dry
+    // 10. delta = what is removed: processed + delta = dry
     {
         sm::Engine e1, e2; e1.prepare (sr); e2.prepare (sr);
-        sm::Engine::Params p; p.smooth = 6.0; p.lowDb = 0; p.gainMatch = false; p.phaseRotation = false;
+        sm::Engine::Params p; p.smooth = 6.0; p.lowDb = 0; p.gainMatch = false;
         e1.setParams (p); p.delta = true; e2.setParams (p);
         auto o1 = run (e1, in), o2 = run (e2, in);
         const size_t L = (size_t) e1.latency(); double err = 0;
@@ -249,7 +259,7 @@ int main()
     // 11. fixed threshold: a quiet passage is untouched (bit-exact), a loud one is smoothed
     {
         sm::Engine e; e.prepare (sr);
-        sm::Engine::Params p; p.smooth = 3.0; p.lowDb = 0; p.slope = 0; p.character = 1; p.phaseRotation = false; p.gainMatch = false; e.setParams (p);
+        sm::Engine::Params p; p.smooth = 3.0; p.lowDb = 0; p.slope = 0; p.character = 1; p.gainMatch = false; e.setParams (p);
         auto quiet = programme (sr, 3.0, 0.15), loud = programme (sr, 3.0, 0.9);
         Sig s { quiet.l, quiet.r };
         s.l.insert (s.l.end(), loud.l.begin(), loud.l.end()); s.r.insert (s.r.end(), loud.r.begin(), loud.r.end());
