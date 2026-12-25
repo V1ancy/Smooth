@@ -210,7 +210,7 @@ int main()
         check (q.zoneMaxDb[0] + q.zoneMaxDb[1] + q.zoneMaxDb[2] < 0.01f, "zone meters: nothing under the threshold");
         const float held = lo.zoneMaxDb[0];
         p.smooth = 0.0; lo.setParams (p); zones (80, 0.95, lo);
-        check (std::abs (lo.zoneMaxDb[0] - held) < 1e-6f && lo.zoneAvgDb[0] < held, "zone meters: max held after it stops", lo.zoneMaxDb[0].load());
+        check (std::abs (lo.zoneMaxDb[0] - held) < 1e-6f && lo.zoneNowDb[0] < 0.1f, "zone meters: max held after it stops", lo.zoneMaxDb[0].load());
         lo.zoneResetMax = true; zones (80, 0.95, lo);
         check (lo.zoneMaxDb[0] < 0.01f, "zone meters: max reset", lo.zoneMaxDb[0].load());
     }

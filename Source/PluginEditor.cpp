@@ -162,6 +162,7 @@ void SmoothView::resized()
     outTrack = ui::placeSegment ({ &gainMatchBtn }, x3, 422);
     ui::placeSegment ({ &deltaBtn }, x3 + gw + 6, 422);
 
+    peakMaxRect = { display.getCentreX(), 308, display.getWidth() / 2, 62 };
     const float zw = 110.0f;
     for (int z = 0; z < 3; ++z)
         zoneMaxRect[z] = juce::Rectangle<float> ((float) display.getCentreX() + (float) (z - 1) * 116.0f - zw * 0.5f, 246.0f, zw, 24.0f).toNearestInt();
@@ -182,9 +183,8 @@ void SmoothView::timerCallback()
     auto follow = [] (float& v, float target) { v = target > v ? target : v + 0.35f * (target - v); };
     follow (meterIn, proc.engine.meterInDb.load());
     follow (meterOut, proc.engine.meterOutDb.load());
-    // zone LEDs: light at once, fade over ~0.3 s
-    for (int z = 0; z < sm::Engine::numZones; ++z)
-        zoneLed[z] = std::max (proc.engine.zoneNowDb[z].load(), zoneLed[z] * 0.8f);
+    for (int z = 0; z < sm::Engine::numZones; ++z) zoneNow[z].push (proc.engine.zoneNowDb[z].load());
+    peakNow.push (proc.engine.peakRedDb.load());
     repaint (display);
     repaint (outTrack.getX(), outTrack.getY() - 24, 200, 20);
 }
@@ -194,6 +194,7 @@ void SmoothView::mouseDown (const juce::MouseEvent& e)
     // click on a MAX value: reset the held maxima
     for (auto& r : zoneMaxRect)
         if (r.contains (e.getPosition())) { proc.engine.zoneResetMax = true; return; }
+    if (peakMaxRect.contains (e.getPosition())) proc.engine.zoneResetMax = true;
 }
 
 // ---------------------------------------------------------------- painting
@@ -219,7 +220,7 @@ void SmoothView::drawAnalysis (juce::Graphics& g)
     level ((float) display.getX() + 30, meterIn, "in");
     level ((float) display.getRight() - 30, meterOut, "out");
 
-    // ---- three zones: a disc that grows with what is being shaved right now, the average while it works, the held maximum
+    // ---- three zones: a disc that grows with what is being shaved right now, in dB, and the held maximum
     struct Z { const char* name; const char* range; };
     const Z zn[3] = { { "grave", "< 200 Hz" }, { "médium", "0,2 – 3 kHz" }, { "aigu", "> 3 kHz" } };
     auto dbText = [] (float v) { return v < 0.05f ? String (fr ("–")) : num (-v, 1) + " dB"; };
@@ -228,25 +229,24 @@ void SmoothView::drawAnalysis (juce::Graphics& g)
         const float cx = (float) zoneMaxRect[z].getCentreX(), x = cx - 58;
         ui::text (g, fr (zn[z].name), { x, 74, 116, 22 }, 16.0f, 2, centred);
         ui::text (g, fr (zn[z].range), { x, 95, 116, 17 }, 13.0f, 1, centred);
-        const float k = jlimit (0.0f, 1.0f, zoneLed[z] / 3.0f), d = 22.0f + 52.0f * k;       // full at 3 dB
+        const float k = jlimit (0.0f, 1.0f, zoneNow[z].v / 3.0f), d = 22.0f + 52.0f * k;       // full at 3 dB
         g.setColour (ui::deep.withAlpha (0.4f + 0.6f * k));
         g.fillEllipse (Rectangle<float> (d, d).withCentre ({ cx, 155 }));
-        ui::text (g, "moyenne", { x, 197, 116, 16 }, 12.0f, 1, centred);
-        ui::text (g, dbText (e.zoneAvgDb[z].load()), { x, 212, 116, 32 }, 24.0f, 2, centred);
+        ui::text (g, "instant", { x, 197, 116, 16 }, 12.0f, 1, centred);
+        ui::text (g, dbText (zoneNow[z].v), { x, 212, 116, 32 }, 24.0f, 2, centred);
         ui::text (g, "max " + dbText (e.zoneMaxDb[z].load()), zoneMaxRect[z].toFloat(), 14.0f, 2, centred, ui::deep);   // click to reset
     }
 
-    // ---- readouts
-    struct Rd { const char* label; String value; };
-    const Rd rd[3] = { { "crêtes", num (-e.peakRedDb.load(), 1) + " dB" }, { "crest in", num (e.crestInDb.load(), 1) + " dB" },
-                       { "crest out", num (e.crestOutDb.load(), 1) + " dB" } };
+    // ---- whole signal: what the crests lose, now and at most
     g.setColour (ui::ink.withAlpha (0.14f));
     g.fillRect ((float) display.getX() + 18, 306.0f, (float) display.getWidth() - 36, 1.0f);
-    for (int i = 0; i < 3; ++i)
+    const char* label[2] = { "crêtes retirées, instant", "max (clic : remise à zéro)" };
+    const float value[2] = { peakNow.v, e.peakRedMaxDb.load() };
+    for (int i = 0; i < 2; ++i)
     {
-        const Rectangle<float> c ((float) display.getX() + 14 + 136.0f * (float) i, 316, 136, 17);
-        ui::text (g, fr (rd[i].label), c, 13.0f, 1, centred);
-        ui::text (g, rd[i].value, c.translated (0, 18).withHeight (24), 17.0f, 2, centred, i == 0 ? ui::deep : ui::ink);
+        const Rectangle<float> c ((float) display.getX() + 14 + 204.0f * (float) i, 315, 204, 17);
+        ui::text (g, fr (label[i]), c, 13.0f, 1, centred);
+        ui::text (g, dbText (value[i]), c.translated (0, 18).withHeight (26), 20.0f, 2, centred, i == 0 ? ui::ink : ui::deep);
     }
 }
 

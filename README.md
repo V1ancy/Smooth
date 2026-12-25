@@ -6,7 +6,11 @@ Rouge −2 dB/oct). Seule la partie retirée des crêtes est décalée en phase,
 
 Latence : 32 échantillons (suréchantillonnage), compensée par le DAW. Manuel : docs/Smooth_Manuel.pdf.
 
-VST3 (Windows, macOS) et AU (macOS), compilés par GitHub Actions : onglet Actions, dernier build, artefacts.
+## Télécharger
+
+Dernière version vérifiée (liens fixes) : [Smooth Windows](https://github.com/V1ancy/Smooth/releases/latest/download/Smooth-Windows.zip), [Smooth Mac](https://github.com/V1ancy/Smooth/releases/latest/download/Smooth-Mac.zip), [manuel](https://github.com/V1ancy/Smooth/releases/latest/download/Smooth_Manuel.pdf).
+
+## Build
 
 Build local : `cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release`
 Tests du moteur : `c++ -O2 -std=c++17 -ISource tests/engine_test.cpp -o engine_test && ./engine_test`

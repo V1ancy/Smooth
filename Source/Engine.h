@@ -430,9 +430,9 @@ public:
     // not split). now = last window (LED), avg = average while it works (~2 s), max = held until reset.
     static constexpr int numZones = 3;
     static constexpr double zoneSplitLo = 200.0, zoneSplitHi = 3000.0;
-    std::atomic<float> zoneNowDb[numZones] {}, zoneAvgDb[numZones] {}, zoneMaxDb[numZones] {};
+    std::atomic<float> zoneNowDb[numZones] {}, zoneMaxDb[numZones] {};
     std::atomic<bool> zoneResetMax { false };
-    std::atomic<float> peakRedDb { 0 }, crestOutDb { 0 }, crestInDb { 0 },
+    std::atomic<float> peakRedDb { 0 }, peakRedMaxDb { 0 },   // crests, whole signal: now (30 ms windows) and held maximum
                        meterInDb { -100 }, meterOutDb { -100 }, gainMatchDb { 0 }, thresholdDb { 0 };
 
     void prepare (double sampleRate)
@@ -450,12 +450,12 @@ public:
             s.R = FirstOrder();
         }
         gmIn = gmOut = 1e-6; gm = 1.0;
-        statN = 0; statDry = statOut = statOutSq = statDrySq = 0;
+        statDry = statOut = peakMax = 0; peakRedDb = peakRedMaxDb = 0;
         meterIn = meterOut = 0; meterFall = std::pow (10.0, -20.0 / 20.0 / sr);   // -20 dB/s
         for (int c = 0; c < 2; ++c) { zoneIn[c].prepare (sr); zoneRes[c].prepare (sr); }
         diodeCurve (2); diodeCurve (3);   // build the diode tables here, never on the audio thread
         zoneN = 0;
-        for (int z = 0; z < numZones; ++z) { zonePkIn[z] = zonePkOut[z] = 0; zoneAvg[z] = zoneMax[z] = 0; zoneNowDb[z] = zoneAvgDb[z] = zoneMaxDb[z] = 0; }
+        for (int z = 0; z < numZones; ++z) { zonePkIn[z] = zonePkOut[z] = 0; zoneMax[z] = 0; zoneNowDb[z] = zoneMaxDb[z] = 0; }
         designed = false;
         fresh = true;
         designFilters();
@@ -590,10 +590,8 @@ public:
                 const double dA = std::max (std::abs (dryOut[0]), std::abs (dryOut[1]));
                 const double oA = std::max (std::abs (y[0]), std::abs (y[1]));
                 const double cA = std::max (std::abs (yCore[0]), std::abs (yCore[1]));
-                statDry = std::max (statDry, std::max (std::abs (x[0]), std::abs (x[1])));
+                statDry = std::max (statDry, dA);
                 statOut = std::max (statOut, cA);
-                statDrySq += inP; statOutSq += outP;
-                if (++statN >= (int) (sr * 0.35)) publishStats();
 
                 if (++zoneN >= zoneLen) publishZones();
 
@@ -684,33 +682,21 @@ private:
     static double slopeDb (int s) { return s == 0 ? 0.0 : s == 1 ? 1.0 : 2.0; }
     static void copyCoefs (Biquad& d, const Biquad& s) { d.b0 = s.b0; d.b1 = s.b1; d.b2 = s.b2; d.a1 = s.a1; d.a2 = s.a2; }
 
-    void publishStats()
-    {
-        auto smoothTo = [] (std::atomic<float>& a, double v) { a = (float) (0.6 * a.load() + 0.4 * v); };
-        const double dryRms = std::sqrt (statDrySq / statN), outRms = std::sqrt (statOutSq / statN);
-        if (statDry > 1e-5)
-        {
-            const double tot = std::max (0.0, gainToDb (statDry) - gainToDb (statOut));
-            smoothTo (peakRedDb, tot);
-            smoothTo (crestOutDb, gainToDb (statOut) - gainToDb (std::max (outRms, 1e-9)));
-            smoothTo (crestInDb, gainToDb (statDry) - gainToDb (std::max (dryRms, 1e-9)));
-        }
-        statN = 0; statDry = statOut = statOutSq = statDrySq = 0;
-    }
-
     void publishZones()
     {
-        if (zoneResetMax.exchange (false)) for (auto& m : zoneMax) m = 0;
+        if (zoneResetMax.exchange (false)) { for (auto& m : zoneMax) m = 0; peakMax = 0; }
+        const double all = statDry > 1e-3 ? std::max (0.0, gainToDb (statDry) - gainToDb (std::max (statOut, 1e-9))) : 0.0;
+        peakMax = std::max (peakMax, all);
+        peakRedDb = (float) all; peakRedMaxDb = (float) peakMax;
+        statDry = statOut = 0;
         const double loudest = std::max ({ zonePkIn[0], zonePkIn[1], zonePkIn[2] });
         for (int z = 0; z < numZones; ++z)
         {
             // a zone only counts when it carries real signal: above -60 dBFS and no more than 20 dB under the
             // loudest zone (filter leakage from a neighbour never lights it)
             const double red = (zonePkIn[z] > 1e-3 && zonePkIn[z] > 0.1 * loudest) ? std::max (0.0, gainToDb (zonePkIn[z]) - gainToDb (std::max (zonePkOut[z], 1e-9))) : 0.0;
-            if (red > 0.05) zoneAvg[z] += 0.025 * (red - zoneAvg[z]);   // ~2 s while it works
-            else zoneAvg[z] *= 0.995;                                    // fades out (~7 s) when it stops
             zoneMax[z] = std::max (zoneMax[z], red);
-            zoneNowDb[z] = (float) red; zoneAvgDb[z] = (float) zoneAvg[z]; zoneMaxDb[z] = (float) zoneMax[z];
+            zoneNowDb[z] = (float) red; zoneMaxDb[z] = (float) zoneMax[z];
             zonePkIn[z] = zonePkOut[z] = 0;
         }
         zoneN = 0;
@@ -724,10 +710,10 @@ private:
     double dryOut[2] {};
     double lowNow = 0.0;
 
-    int statN = 0; double statDry = 0, statOut = 0, statOutSq = 0, statDrySq = 0;
+    double statDry = 0, statOut = 0, peakMax = 0;
     ZoneSplit zoneIn[2], zoneRes[2];
     int zoneN = 0;
-    double zonePkIn[numZones] {}, zonePkOut[numZones] {}, zoneAvg[numZones] {}, zoneMax[numZones] {};
+    double zonePkIn[numZones] {}, zonePkOut[numZones] {}, zoneMax[numZones] {};
     double meterIn = 0, meterOut = 0, meterFall = 0.99985;
 };
 } // namespace sm

@@ -16,7 +16,7 @@ pdfmetrics.registerFont(TTFont("BodyB", F + "DejaVuSans-Bold.ttf"))
 pdfmetrics.registerFont(TTFont("BodyI", F + "DejaVuSans-Oblique.ttf"))
 pdfmetrics.registerFontFamily("Body", normal="Body", bold="BodyB", italic="BodyI", boldItalic="BodyB")
 
-VERSION = "2.0"
+VERSION = "2.1"
 ACCENT = colors.HexColor("#a5631b")
 INK = colors.HexColor("#2a2927")
 GREY = colors.HexColor("#6b6863")
@@ -30,6 +30,10 @@ cell = ParagraphStyle("cell", parent=body, fontSize=9, leading=12, spaceAfter=0)
 cellb = ParagraphStyle("cellb", parent=cell, fontName="BodyB")
 note = ParagraphStyle("note", parent=body, fontSize=9.8, leading=14, backColor=LIGHT, borderPadding=(8, 10, 8, 10),
                       leftIndent=10, rightIndent=10, spaceBefore=6, spaceAfter=12)
+
+from reportlab.lib.utils import ImageReader
+_w, _h = ImageReader(os.path.join(HERE, "interface.png")).getSize()
+IMG_RATIO = _h / _w
 
 S = []
 P = lambda t, st=body: S.append(Paragraph(t, st))
@@ -101,7 +105,7 @@ P("<b>4.</b> Comparez avec <b>Bypass</b> : Gain match baisse le signal en Bypass
 P("<b>5.</b> Réglez ensuite votre limiteur comme d'habitude : il devrait avoir moins de travail, pomper moins et laisser "
   "le grave plus stable à volume égal.")
 S.append(Spacer(1, 6))
-S.append(Image(os.path.join(HERE, "interface.png"), width=170 * mm, height=170 * mm * 470 / 860))
+S.append(Image(os.path.join(HERE, "interface.png"), width=170 * mm, height=170 * mm * IMG_RATIO))
 P("L'interface de Smooth, avec un kick, une caisse claire et du médium.", small)
 
 # ------------------------------------------------------------------ 4
@@ -164,13 +168,11 @@ P("L'écran ne défile pas : il montre où Smooth travaille, zone par zone. <b>G
   "(200 Hz à 3 kHz) et <b>Aigu</b> (au-dessus de 3 kHz) ont chacune un disque et deux valeurs. La séparation en zones ne "
   "sert qu'à l'affichage : le traitement, lui, reste d'un seul tenant.")
 P("Le <b>disque</b> grossit et fonce quand la zone est rabotée, d'autant plus que la réduction est grande (taille maximale à "
-  "3 dB). <b>Moyenne</b> donne la réduction typique des crêtes de la zone pendant qu'elle travaille, sur environ deux "
-  "secondes ; elle s'efface doucement quand Smooth ne touche plus la zone. <b>Max</b> garde la plus forte réduction "
+  "3 dB). <b>Instant</b> donne ce qui est retiré des crêtes de la zone en ce moment. <b>Max</b> garde la plus forte réduction "
   "atteinte depuis l'ouverture ; un clic dessus la remet à zéro. Avec la pente Rose ou Rouge, l'aigu réagit plus tôt "
   "que le grave : c'est le seuil incliné qui travaille.")
-P("Les relevés en bas résument la dernière fraction de seconde. <b>Crêtes</b> donne la baisse totale des crêtes, "
-  "et <b>Crest in</b> et <b>Crest out</b> l'écart entre crête et niveau moyen, à l'entrée et à la sortie. Les vumètres IN et OUT affichent les crêtes d'entrée "
-  "et de sortie.")
+P("En bas, les mêmes valeurs pour le son entier : crêtes retirées à l'instant, et maximum (un clic le remet à zéro). Les vumètres "
+  "IN et OUT affichent les crêtes d'entrée et de sortie.")
 
 # ------------------------------------------------------------------ 7
 P("7. Sur le master ou sur un bus", h1)
